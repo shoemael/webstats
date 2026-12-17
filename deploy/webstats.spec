@@ -10,7 +10,7 @@
 %undefine source_date_epoch_from_changelog
 
 Name:           webstats
-Version:        %{?_pkg_version}%{!?_pkg_version:0.7.1}
+Version:        %{?_pkg_version}%{!?_pkg_version:0.7.2}
 Release:        1%{?dist}
 Summary:        Apache/httpd traffic, content audit, and posture dashboard server
 License:        MIT

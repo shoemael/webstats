@@ -46,7 +46,7 @@ To build packages yourself (`.cargo/config.toml` uses Rust's bundled `rust-lld` 
 
 ```bash
 ./deploy/build-rpm.sh
-sudo dnf install -y ./target/x86_64-unknown-linux-musl/rpm/webstats-0.7.1-1.x86_64.rpm
+sudo dnf install -y ./target/x86_64-unknown-linux-musl/rpm/webstats-0.7.2-1.x86_64.rpm
 sudo systemctl enable --now webstats
 ```
 
@@ -54,7 +54,7 @@ sudo systemctl enable --now webstats
 
 ```bash
 ./deploy/build-deb.sh
-sudo apt install -y ./target/x86_64-unknown-linux-musl/debian/webstats_0.7.1-1_amd64.deb
+sudo apt install -y ./target/x86_64-unknown-linux-musl/debian/webstats_0.7.2-1_amd64.deb
 sudo systemctl enable --now webstats
 ```
 
@@ -64,7 +64,7 @@ Both packages create an unprivileged `webstats` user, install the hardened `syst
 
 By default `webstats` listens on `127.0.0.1:8080`. You can expose it internally in either of two ways:
 
-- **Behind Apache (recommended):** A sample reverse-proxy snippet is installed at `/usr/share/doc/webstats/httpd-webstats.conf`. On SELinux-enforcing hosts, allow Apache loopback proxying once:
+- **Behind Apache (recommended):** A sample reverse-proxy snippet is installed at `/usr/share/doc/webstats/httpd-webstats.conf`. On Debian/Ubuntu, enable `mod_proxy_http` once (`sudo a2enmod proxy proxy_http`); on SELinux-enforcing hosts (RHEL/Rocky/Alma/Fedora), allow Apache loopback proxying once:
   ```bash
   sudo setsebool -P httpd_can_network_connect 1
   ```

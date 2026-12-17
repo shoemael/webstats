@@ -1,6 +1,7 @@
 /target
 /logs
 /.webstats-ignored
+/testing_VMs.txt
 *.swp
 *.swo
 .DS_Store
