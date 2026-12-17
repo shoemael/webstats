@@ -1,6 +1,12 @@
 %global debug_package %{nil}
 %global _build_id_links none
 %global __os_install_post %{nil}
+%global _bindir /usr/bin
+%global _sysconfdir /etc
+%global _unitdir /usr/lib/systemd/system
+%global _tmpfilesdir /usr/lib/tmpfiles.d
+%global _docdir /usr/share/doc
+%global _sharedstatedir /var/lib
 %undefine source_date_epoch_from_changelog
 
 Name:           webstats
