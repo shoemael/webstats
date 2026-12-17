@@ -1,0 +1,6 @@
+/target
+/logs
+/.webstats-ignored
+*.swp
+*.swo
+.DS_Store

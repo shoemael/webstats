@@ -1,0 +1,29 @@
+[package]
+name = "webstats"
+version = "0.7.1"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+readme = "README.md"
+homepage = "https://digitalgraffiti.org/webstats.html"
+repository = "https://github.com/shoemael/webstats"
+description = "Single-binary HTTP server that parses Apache access/error logs alongside httpd/apache2 config and DocumentRoot to serve an internal traffic, GeoIP/ASN, and site-health dashboard."
+keywords = ["apache", "httpd", "analytics", "logs", "dashboard"]
+categories = ["command-line-utilities", "web-programming::http-server"]
+
+[dependencies]
+axum = "0.7"
+chrono = { version = "0.4", features = ["serde"] }
+flate2 = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

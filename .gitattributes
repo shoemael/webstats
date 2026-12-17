@@ -1,0 +1,15 @@
+# Enforce consistent LF line endings across packaging scripts, systemd units, and configs.
+Cargo.toml text eol=lf
+LICENSE text eol=lf
+README.md text eol=lf
+.github/workflows/*.yml text eol=lf
+deploy/build-rpm.sh text eol=lf
+deploy/build-deb.sh text eol=lf
+deploy/config text eol=lf
+deploy/webstats.service text eol=lf
+deploy/zz-webstats-tmpfiles.conf text eol=lf
+deploy/httpd-webstats.conf text eol=lf
+deploy/update-geoip.sh text eol=lf
+deploy/webstats.spec text eol=lf
+assets/favicon.svg text eol=lf
+assets/favicon.ico binary

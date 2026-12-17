@@ -1,0 +1,50 @@
+# /etc/webstats/config — webstats configuration file (optional)
+#
+# Standard key=value format. Blank lines and lines starting with '#' or ';' are ignored.
+# Precedence (lowest to highest):
+#   built-in defaults < /etc/webstats/config < environment variables < CLI flags
+
+# Directory containing Apache configuration files (primary source for VirtualHosts,
+# DocumentRoot, CustomLog, and ErrorLog paths; automatically falls back to /etc/apache2
+# on Debian/Ubuntu when /etc/httpd is absent)
+httpd_dir = /etc/httpd
+
+# Optional override for the Apache log directory.
+# Leave commented out to discover automatically from CustomLog/ErrorLog in httpd_dir
+# (falls back to /var/log/httpd or /var/log/apache2 if httpd_dir is absent).
+# log_dir = /var/log/httpd
+
+# Optional override for the website DocumentRoot content directory.
+# Leave commented out to discover automatically from DocumentRoot in httpd_dir
+# (falls back to /var/www/html if httpd_dir is absent).
+# web_root = /var/www/html
+
+# Optional directory (or .mmdb file) containing offline GeoIP Country/City and ASN .mmdb databases
+# (supports DB-IP Lite, MaxMind GeoLite2, or IPinfo Lite). Leave commented out to auto-discover
+# .mmdb files in /var/lib/GeoIP, /usr/share/GeoIP, /var/lib/webstats, or /etc/webstats.
+# geoip_dir = /var/lib/GeoIP
+
+# Persistent state file storing UI-toggled "Won't Fix" ignored URL paths
+state_file = /var/lib/webstats/ignored_paths
+
+# Comma-separated URL paths permanently marked "Won't Fix" (e.g. /site.webmanifest, /manifest.json)
+ignore_paths =
+
+# Additional HTTP Host header names permitted beyond localhost, the bind IP, and
+# VirtualHost ServerName/ServerAlias domains discovered from httpd_dir (e.g. web01, web01.example.org)
+allowed_hosts =
+
+# Socket address for the internal HTTP server to bind to (keep on 127.0.0.1 behind Apache reverse proxy)
+bind = 127.0.0.1:8080
+
+# Background directory rescan interval in seconds (must be > 0)
+refresh_secs = 60
+
+# Maximum rows returned per "Top N" breakdown table (must be > 0)
+top_n = 25
+
+# Case-insensitive filename substring filter for access logs (set to "" or all_files = true to scan all files)
+include_pattern = access
+
+# Set to true to attempt parsing all files in log_dir regardless of filename
+all_files = false

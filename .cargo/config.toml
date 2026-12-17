@@ -1,0 +1,10 @@
+# Link portable static Linux musl binaries (x86_64 & aarch64) using rustc's bundled `rust-lld`
+# and self-contained musl CRT — no musl-gcc or zig toolchain required.
+
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "linker-flavor=ld.lld"]
+
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "linker-flavor=ld.lld"]

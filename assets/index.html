@@ -1,0 +1,4660 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>webstats — httpd Traffic Dashboard</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="alternate icon" href="favicon.ico">
+<style>
+  :root {
+    --bg: #0b1020;
+    --panel: #121931;
+    --panel-alt: #17203d;
+    --border: #243055;
+    --text: #e6ecff;
+    --muted: #8b98bd;
+    --accent: #60a5fa;
+    --accent-soft: rgba(96, 165, 250, 0.16);
+    --green: #34d399;
+    --cyan: #38bdf8;
+    --amber: #fbbf24;
+    --red: #f87171;
+    --purple: #a78bfa;
+    --radius: 10px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.45;
+  }
+
+  .container {
+    max-width: 1460px;
+    margin: 0 auto;
+    padding: 18px 24px 48px;
+  }
+
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    margin-bottom: 12px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .brand {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .brand-lockup {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    margin-right: 4px;
+  }
+  .brand-logo {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    display: block;
+    filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35));
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.02em;
+  }
+  .version-badge {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid rgba(96, 165, 250, 0.32);
+    padding: 1px 7px;
+    border-radius: 999px;
+    line-height: 1.35;
+  }
+
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .segmented {
+    display: inline-flex;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .segmented button {
+    background: transparent;
+    color: var(--muted);
+    border: 0;
+    padding: 6px 12px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .segmented button.active {
+    background: var(--accent);
+    color: #081020;
+    font-weight: 600;
+  }
+
+  select, .btn, .toggle {
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+  .toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .btn {
+    cursor: pointer;
+    font-weight: 600;
+    transition: background 0.15s;
+  }
+  .btn:hover { background: var(--panel-alt); }
+  .btn:disabled { opacity: 0.5; cursor: wait; }
+
+  .meta-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    color: var(--muted);
+    font-size: 12px;
+    margin-bottom: 18px;
+  }
+  .meta-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .source-chip {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 1px 8px;
+    border-radius: 6px;
+    white-space: nowrap;
+  }
+
+  .tab-layout {
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+  .tab-sidebar {
+    position: sticky;
+    top: 16px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .tab-nav-label {
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 4px 10px 6px;
+  }
+  .tab-btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 9px 10px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  .tab-btn:hover {
+    background: var(--panel-alt);
+    color: var(--text);
+  }
+  .tab-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .tab-btn.active {
+    background: var(--accent-soft);
+    color: #fff;
+    font-weight: 600;
+    border-color: rgba(96, 165, 250, 0.36);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .tab-btn-main {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+  .tab-icon {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    opacity: 0.85;
+  }
+  .tab-btn.active .tab-icon {
+    color: var(--accent);
+    opacity: 1;
+  }
+  .tab-btn-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tab-pill {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(139, 152, 189, 0.16);
+    color: var(--muted);
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .tab-btn.active .tab-pill {
+    background: rgba(96, 165, 250, 0.22);
+    color: var(--text);
+  }
+  .tab-pill.pill-ok {
+    background: rgba(52, 211, 153, 0.18);
+    color: var(--green);
+  }
+  .tab-pill.pill-warn {
+    background: rgba(251, 191, 36, 0.2);
+    color: var(--amber);
+  }
+  .tab-pill.pill-err {
+    background: rgba(248, 113, 113, 0.22);
+    color: var(--red);
+  }
+  .tab-panels {
+    min-width: 0;
+  }
+  .tab-panel {
+    display: none;
+  }
+  .tab-panel.active {
+    display: block;
+  }
+  @media (max-width: 1040px) {
+    .tab-layout {
+      grid-template-columns: 1fr;
+    }
+    .tab-sidebar {
+      position: static;
+      flex-direction: row;
+      overflow-x: auto;
+      padding: 6px;
+      gap: 6px;
+    }
+    .tab-nav-label {
+      display: none;
+    }
+    .tab-btn {
+      width: auto;
+      flex-shrink: 0;
+    }
+    .tab-btn.active {
+      box-shadow: inset 0 -2px 0 var(--accent);
+    }
+  }
+
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 14px;
+    margin-bottom: 20px;
+  }
+  .kpis-analytics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .kpi-val-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 6px 0 4px;
+  }
+  .kpi-val-row .kpi-value {
+    margin: 0;
+    font-size: 24px;
+  }
+  .delta-pill {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .delta-up { background: rgba(52, 211, 153, 0.18); color: var(--green); }
+  .delta-down { background: rgba(251, 191, 36, 0.18); color: var(--amber); }
+  .delta-flat { background: rgba(139, 152, 189, 0.16); color: var(--muted); }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+  }
+  .kpi-label {
+    color: var(--muted);
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .kpi-value {
+    font-size: 28px;
+    font-weight: 700;
+    margin: 6px 0 4px;
+    letter-spacing: -0.02em;
+  }
+  .kpi-sub {
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  .grid-chart {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  @media (max-width: 1220px) {
+    .grid-3 { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 1120px) {
+    .grid-2, .grid-chart { grid-template-columns: 1fr; }
+  }
+
+  .table-scroll {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .chart-legend {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .chart-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .heatmap-wrap {
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+  .heatmap-grid {
+    display: grid;
+    grid-template-columns: 34px repeat(24, minmax(14px, 1fr));
+    gap: 3px;
+    align-items: center;
+    min-width: 420px;
+  }
+  .hm-day, .hm-hour {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+  }
+  .hm-hour {
+    text-align: center;
+  }
+  .hm-cell {
+    height: 22px;
+    border-radius: 4px;
+    background: var(--panel-alt);
+    border: 1px solid rgba(36, 48, 85, 0.5);
+    transition: transform 0.1s, border-color 0.1s;
+  }
+  .hm-cell:hover {
+    transform: scale(1.12);
+    border-color: #fff;
+    z-index: 2;
+  }
+  .hm-legend {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 5px;
+    margin-top: 10px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .hm-swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    border: 1px solid rgba(36, 48, 85, 0.6);
+  }
+
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .panel-header--stacked {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .panel-title {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .panel-actions {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    flex-shrink: 0;
+    margin-left: auto;
+  }
+  .panel-header h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .panel-header .hint {
+    color: var(--muted);
+    font-size: 12px;
+    text-align: right;
+  }
+  .panel-title .hint {
+    text-align: left;
+  }
+
+  .chart-wrap {
+    position: relative;
+    width: 100%;
+    min-height: 220px;
+  }
+  svg.timeline {
+    width: 100%;
+    height: 220px;
+    display: block;
+  }
+  svg.timeline .bucket-hit:hover {
+    fill: rgba(96, 165, 250, 0.08);
+  }
+  .tooltip {
+    position: absolute;
+    pointer-events: none;
+    background: #080d1a;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 12px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    display: none;
+    z-index: 10;
+    white-space: nowrap;
+  }
+
+  .status-bar {
+    display: flex;
+    height: 14px;
+    border-radius: 7px;
+    overflow: hidden;
+    background: var(--panel-alt);
+    margin: 8px 0 14px;
+  }
+  .status-seg { height: 100%; }
+  .s2xx { background: var(--green); }
+  .s3xx { background: var(--cyan); }
+  .s4xx { background: var(--amber); }
+  .s5xx { background: var(--red); }
+
+  .pill-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 12px;
+    font-family: var(--mono);
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th {
+    text-align: left;
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td {
+    padding: 7px 8px;
+    border-bottom: 1px solid rgba(36, 48, 85, 0.55);
+    vertical-align: middle;
+  }
+  tr:last-child td { border-bottom: 0; }
+  .key-cell {
+    max-width: 360px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .card-wide .key-cell {
+    max-width: 560px;
+  }
+  .bar-bg {
+    position: relative;
+    padding-bottom: 3px;
+  }
+  .bar-fill {
+    height: 3px;
+    background: var(--accent);
+    border-radius: 2px;
+    margin-top: 4px;
+    opacity: 0.7;
+  }
+  .badge {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 4px;
+    margin-left: 6px;
+    vertical-align: middle;
+    text-transform: uppercase;
+  }
+  .badge-bot { background: rgba(167, 139, 250, 0.2); color: var(--purple); }
+  .badge-info { background: rgba(56, 189, 248, 0.18); color: var(--cyan); }
+  .badge-ok { background: rgba(52, 211, 153, 0.18); color: var(--green); }
+  .badge-warn { background: rgba(251, 191, 36, 0.18); color: var(--amber); }
+  .badge-err { background: rgba(248, 113, 113, 0.2); color: var(--red); }
+  .badge-muted { background: rgba(139, 152, 189, 0.18); color: var(--muted); }
+  .sub-src {
+    color: var(--muted);
+    font-family: var(--sans);
+    font-size: 11px;
+    margin-left: 6px;
+  }
+  .sub-note {
+    font-family: var(--sans);
+    font-size: 11px;
+    margin-top: 2px;
+    white-space: normal;
+    line-height: 1.35;
+  }
+  .sub-note.resolved { color: var(--cyan); }
+  .sub-note.hint-warn { color: var(--amber); }
+  tr.row-resolved td { opacity: 0.76; }
+
+  .mini-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .mini-stat {
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .mini-stat .label {
+    color: var(--muted);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .mini-stat .val {
+    font-size: 14px;
+    font-weight: 600;
+    margin-top: 4px;
+  }
+
+  .finding-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 14px;
+  }
+  .finding-item {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 12px;
+  }
+  .finding-scope {
+    font-family: var(--mono);
+    color: var(--muted);
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+  .sub-heading {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin: 14px 0 6px;
+  }
+  .hdr-flag {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    margin-right: 3px;
+  }
+  .hdr-on { background: rgba(52, 211, 153, 0.16); color: var(--green); }
+  .hdr-off { background: rgba(248, 113, 113, 0.16); color: var(--red); }
+
+  .btn-mini {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: inherit;
+    line-height: 1.3;
+    background: var(--panel-alt);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color 0.15s, border-color 0.15s, background 0.15s;
+  }
+  .btn-mini:hover {
+    color: var(--text);
+    border-color: var(--accent);
+  }
+  .btn-mini.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  .btn-mini.btn-restore {
+    color: var(--cyan);
+  }
+  .btn-mini:disabled {
+    opacity: 0.45;
+    cursor: wait;
+  }
+  .ignored-drawer {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px dashed var(--border);
+  }
+
+  .empty {
+    color: var(--muted);
+    text-align: center;
+    padding: 24px 8px;
+    font-size: 13px;
+  }
+
+  .code-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid rgba(96, 165, 250, 0.35);
+    border-radius: 5px;
+    padding: 2px 7px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+  }
+  .code-btn:hover, .code-btn:focus-visible {
+    background: rgba(96, 165, 250, 0.28);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .code-btn:focus-visible, .btn:focus-visible, .btn-mini:focus-visible, select:focus-visible, .modal-close:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+    }
+    .hm-cell:hover {
+      transform: none;
+    }
+  }
+
+  .sub-heading-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 14px 0 6px;
+  }
+  .sub-heading-row .sub-heading {
+    margin: 0;
+  }
+  .sub-heading-hint {
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(6, 10, 20, 0.76);
+    backdrop-filter: blur(3px);
+    z-index: 200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .modal-dialog {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    max-width: 640px;
+    width: 100%;
+    max-height: calc(100vh - 40px);
+    overflow-y: auto;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  }
+  .modal-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 20px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .modal-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .modal-badges .badge {
+    margin-left: 0;
+  }
+  .modal-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--text);
+  }
+  .modal-close {
+    background: var(--panel-alt);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    width: 30px;
+    height: 30px;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .modal-close:hover {
+    color: var(--text);
+    border-color: var(--accent);
+  }
+  .modal-body {
+    padding: 16px 20px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .modal-meta-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 8px;
+  }
+  .modal-meta-cell {
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .modal-meta-cell .k {
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .modal-meta-cell .v {
+    font-size: 13px;
+    font-weight: 600;
+    margin-top: 3px;
+    word-break: break-word;
+  }
+  .modal-logbox {
+    background: #090e1c;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 12px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--cyan);
+    word-break: break-all;
+    line-height: 1.45;
+  }
+  .modal-section-label {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 4px;
+  }
+  .modal-section-text {
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--text);
+  }
+  .modal-callout {
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .modal-callout.callout-ok { border-left-color: var(--green); }
+  .modal-callout.callout-info { border-left-color: var(--cyan); }
+  .modal-callout.callout-warn { border-left-color: var(--amber); }
+  .modal-callout.callout-err { border-left-color: var(--red); }
+  .ip-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-family: var(--mono);
+    font-size: 11px;
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 3px 8px;
+  }
+  .ip-chip-geo {
+    color: var(--muted);
+    font-family: var(--sans);
+    font-size: 11px;
+  }
+  .cc-tag {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--text);
+    background: rgba(96, 165, 250, 0.16);
+    border: 1px solid rgba(96, 165, 250, 0.3);
+    border-radius: 4px;
+    padding: 0 5px;
+    margin-right: 6px;
+    vertical-align: middle;
+  }
+  .geo-setup-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: var(--panel-alt);
+    border: 1px dashed var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+  .geo-setup-note code {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--cyan);
+    background: rgba(8, 13, 26, 0.65);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1px 6px;
+  }
+  .net-bar {
+    display: flex;
+    height: 12px;
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--panel-alt);
+    margin: 4px 0 12px;
+  }
+  .ip-link-btn {
+    appearance: none;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+    cursor: pointer;
+    text-align: left;
+    text-decoration: underline;
+    text-decoration-color: rgba(96, 165, 250, 0.45);
+    text-underline-offset: 3px;
+    transition: color 0.15s, text-decoration-color 0.15s;
+  }
+  .ip-link-btn:hover, .ip-link-btn:focus-visible {
+    color: var(--accent);
+    text-decoration-color: var(--accent);
+  }
+  .ip-chip-btn {
+    cursor: pointer;
+    color: var(--text);
+    transition: border-color 0.15s, background 0.15s, color 0.15s;
+  }
+  .ip-chip-btn:hover, .ip-chip-btn:focus-visible {
+    border-color: var(--accent);
+    background: rgba(96, 165, 250, 0.14);
+    color: #fff;
+  }
+  .ip-lookup-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ip-lookup-input {
+    background: var(--panel-alt);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    width: 155px;
+  }
+  .ip-lookup-input::placeholder {
+    color: var(--muted);
+    font-family: var(--sans);
+  }
+  .ip-lookup-input:focus-visible, .ip-link-btn:focus-visible, .ip-chip-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .modal-dialog--wide {
+    max-width: 980px;
+  }
+  .ip-modal-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ip-events-scroll {
+    max-height: 360px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #090e1c;
+  }
+  .ip-events-scroll table {
+    font-size: 12px;
+  }
+  .ip-events-scroll th {
+    position: sticky;
+    top: 0;
+    background: var(--panel-alt);
+    z-index: 1;
+  }
+  .ev-row-err td {
+    background: rgba(248, 113, 113, 0.05);
+  }
+  .ev-row-noise td {
+    opacity: 0.85;
+  }
+  .app-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    margin-top: 28px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+  .footer-left, .footer-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .footer-brand {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .footer-attr {
+    color: var(--muted);
+    text-decoration: underline;
+    text-decoration-color: rgba(139, 152, 189, 0.4);
+    text-underline-offset: 2px;
+  }
+  .footer-attr:hover, .footer-attr:focus-visible {
+    color: var(--text);
+    text-decoration-color: var(--accent);
+  }
+  .footer-pill {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 2px 8px;
+    white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div class="brand">
+      <div class="brand-lockup">
+        <svg class="brand-logo" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
+          <defs>
+            <linearGradient id="ws-hdr-bg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#18254a"/>
+              <stop offset="100%" stop-color="#0c1326"/>
+            </linearGradient>
+          </defs>
+          <rect x="1" y="1" width="30" height="30" rx="7" fill="url(#ws-hdr-bg)" stroke="#31477e" stroke-width="1.5"/>
+          <circle cx="8" cy="8.75" r="3.4" fill="#34d399" fill-opacity="0.22"/>
+          <circle cx="8" cy="8.75" r="1.9" fill="#34d399"/>
+          <rect x="6.25" y="17" width="3.5" height="8.5" rx="1.25" fill="#3b82f6" fill-opacity="0.85"/>
+          <rect x="11.75" y="12.5" width="3.5" height="13" rx="1.25" fill="#60a5fa"/>
+          <rect x="17.25" y="7.5" width="3.5" height="18" rx="1.25" fill="#38bdf8"/>
+          <rect x="22.75" y="13.5" width="3.5" height="12" rx="1.25" fill="#34d399"/>
+        </svg>
+        <h1>webstats</h1>
+        <span id="versionBadge" class="version-badge" title="Running webstats server version">v__WEBSTATS_VERSION__</span>
+      </div>
+    </div>
+    <div class="controls">
+      <div class="segmented" id="rangeSelector" role="group" aria-label="Timeframe">
+        <button type="button" data-range="24h" aria-pressed="false">24h</button>
+        <button type="button" data-range="7d" aria-pressed="false">7d</button>
+        <button type="button" data-range="30d" aria-pressed="false">30d</button>
+        <button type="button" data-range="all" class="active" aria-pressed="true">All</button>
+      </div>
+      <select id="vhostSelect" aria-label="Filter by virtual host" style="display:none">
+        <option value="">All vhosts</option>
+      </select>
+      <label class="toggle" title="Filter out raw-IP sinkhole logs, vulnerability scanner probes, and malformed non-HTTP traffic">
+        <input type="checkbox" id="excludeNoise" checked>
+        <span>Hide scanner noise</span>
+      </label>
+      <label class="toggle" title="Filter out search crawlers, CLI clients, and monitoring bots">
+        <input type="checkbox" id="excludeBots">
+        <span>Exclude bots</span>
+      </label>
+      <button class="btn" id="refreshBtn">Rescan Logs</button>
+    </div>
+  </header>
+
+  <div class="meta-bar">
+    <div class="meta-left">
+      <span id="windowInfo" role="status" aria-live="polite">Loading traffic data...</span>
+      <span id="logDirBadge" class="source-chip">/var/log/httpd</span>
+      <span id="httpdBadge" class="source-chip" style="display:none"></span>
+      <span id="webRootBadge" class="source-chip" style="display:none"></span>
+      <span id="geoipBadge" class="source-chip" style="display:none"></span>
+    </div>
+    <span id="scanInfo"></span>
+  </div>
+
+  <div class="tab-layout">
+    <nav class="tab-sidebar" aria-label="Dashboard navigation">
+      <div class="tab-nav-label" aria-hidden="true">Sections</div>
+      <div id="tabNav" role="tablist" aria-orientation="vertical" aria-label="Dashboard sections" style="display:contents">
+      <button type="button" class="tab-btn active" role="tab" id="tabBtn-overview" data-tab="overview" title="Overview" aria-controls="tabPanel-overview" aria-selected="true">
+        <span class="tab-btn-main">
+          <svg class="tab-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 13.5h12"/><path d="M4 11V8"/><path d="M8 11V4.5"/><path d="M12 11V6.5"/>
+          </svg>
+          <span class="tab-btn-text">Overview</span>
+        </span>
+        <span class="tab-pill" id="tabBadgeOverview">-</span>
+      </button>
+
+      <button type="button" class="tab-btn" role="tab" id="tabBtn-analytics" data-tab="analytics" title="Audience Analytics" aria-controls="tabPanel-analytics" aria-selected="false" tabindex="-1">
+        <span class="tab-btn-main">
+          <svg class="tab-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 12.5l3.8-4 2.8 2.4L14 4.5"/><path d="M10.5 4.5H14v3.5"/>
+          </svg>
+          <span class="tab-btn-text">Audience Analytics</span>
+        </span>
+        <span class="tab-pill" id="tabBadgeAnalytics">-</span>
+      </button>
+
+      <button type="button" class="tab-btn" role="tab" id="tabBtn-traffic" data-tab="traffic" title="Requests &amp; IPs" aria-controls="tabPanel-traffic" aria-selected="false" tabindex="-1">
+        <span class="tab-btn-main">
+          <svg class="tab-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="6"/><path d="M2.2 8h11.6"/><path d="M8 2a9.5 9.5 0 0 1 2.4 6A9.5 9.5 0 0 1 8 14a9.5 9.5 0 0 1-2.4-6A9.5 9.5 0 0 1 8 2z"/>
+          </svg>
+          <span class="tab-btn-text">Requests &amp; IPs</span>
+        </span>
+        <span class="tab-pill" id="tabBadgeTraffic">-</span>
+      </button>
+
+      <button type="button" class="tab-btn" role="tab" id="tabBtn-content" data-tab="content" title="Content &amp; Downloads" aria-controls="tabPanel-content" aria-selected="false" tabindex="-1">
+        <span class="tab-btn-main">
+          <svg class="tab-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3.5 2.5h6l3 3v8a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/><path d="M9.5 2.5v3h3"/><path d="M6 9.5l1.5 1.5 3-3"/>
+          </svg>
+          <span class="tab-btn-text">Content &amp; Downloads</span>
+        </span>
+        <span class="tab-pill" id="tabBadgeContent">-</span>
+      </button>
+
+      <button type="button" class="tab-btn" role="tab" id="tabBtn-security" data-tab="security" title="Security &amp; Error Logs" aria-controls="tabPanel-security" aria-selected="false" tabindex="-1">
+        <span class="tab-btn-main">
+          <svg class="tab-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 2l5 2v3.8c0 3.2-2.1 5.4-5 6.4-2.9-1-5-3.2-5-6.4V4l5-2z"/><path d="M6 8l1.4 1.4L10.3 6.5"/>
+          </svg>
+          <span class="tab-btn-text">Security &amp; Error Logs</span>
+        </span>
+        <span class="tab-pill" id="tabBadgeSecurity">-</span>
+      </button>
+
+      <button type="button" class="tab-btn" role="tab" id="tabBtn-server" data-tab="server" title="Server &amp; Log Files" aria-controls="tabPanel-server" aria-selected="false" tabindex="-1">
+        <span class="tab-btn-main">
+          <svg class="tab-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="2.5" width="12" height="4.2" rx="1"/><rect x="2" y="9.3" width="12" height="4.2" rx="1"/><circle cx="4.5" cy="4.6" r="0.6" fill="currentColor"/><circle cx="4.5" cy="11.4" r="0.6" fill="currentColor"/>
+          </svg>
+          <span class="tab-btn-text">Server &amp; Log Files</span>
+        </span>
+        <span class="tab-pill" id="tabBadgeServer">-</span>
+      </button>
+      </div>
+    </nav>
+
+    <main class="tab-panels">
+      <!-- Tab 1: Overview (default top tab) -->
+      <div class="tab-panel active" id="tabPanel-overview" role="tabpanel" aria-labelledby="tabBtn-overview" tabindex="0">
+        <section class="kpis">
+          <div class="card">
+            <div class="kpi-label">Total Requests</div>
+            <div class="kpi-value" id="kpiRequests">-</div>
+            <div class="kpi-sub" id="kpiHumanBot">&nbsp;</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">Unique Visitors</div>
+            <div class="kpi-value" id="kpiVisitors">-</div>
+            <div class="kpi-sub" id="kpiVisitorsSub">Distinct client IPs</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">Bandwidth Served</div>
+            <div class="kpi-value" id="kpiBytes">-</div>
+            <div class="kpi-sub" id="kpiAvgBytes">&nbsp;</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">Actionable Error Rate</div>
+            <div class="kpi-value" id="kpiErrorRate">-</div>
+            <div class="kpi-sub" id="kpiErrorSplit">&nbsp;</div>
+          </div>
+        </section>
+
+        <section class="grid-chart">
+          <div class="card">
+            <div class="panel-header panel-header--stacked">
+              <h2>Traffic Over Time</h2>
+              <div class="chart-legend">
+                <span class="chart-legend-item"><span class="dot" style="background:#60a5fa"></span>Requests</span>
+                <span class="chart-legend-item" id="rawErrLegendItem" style="display:none"><span class="dot" style="background:#fbbf24"></span>Raw 4xx/5xx</span>
+                <span class="chart-legend-item"><span class="dot" style="background:#f87171"></span>Actionable err</span>
+                <span class="hint" id="granularityLabel">-</span>
+              </div>
+            </div>
+            <div class="chart-wrap" id="timelineWrap">
+              <svg class="timeline" id="timelineSvg" role="img" aria-label="HTTP request traffic over time" viewBox="0 0 800 220"></svg>
+              <div class="tooltip" id="timelineTooltip"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="panel-header">
+              <h2>Status Codes &amp; Methods</h2>
+              <span class="hint">HTTP responses</span>
+            </div>
+            <div class="status-bar" id="statusBar"></div>
+            <div class="pill-list" id="statusPills"></div>
+            <div style="margin-top: 18px;">
+              <div class="kpi-label" style="margin-bottom: 6px;">HTTP Methods</div>
+              <div class="pill-list" id="methodPills"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card card-wide">
+          <div class="panel-header panel-header--stacked">
+            <div class="panel-title">
+              <h2>Actionable Site Issues</h2>
+              <span class="hint" id="actionableHint">Broken assets/links, 5xx &amp; metadata</span>
+            </div>
+            <div class="panel-actions" id="actionableHeaderActions" style="display:none">
+              <button type="button" class="btn-mini" id="toggleResolvedBtn" style="display:none"></button>
+              <button type="button" class="btn-mini" id="toggleIgnoredBtn" style="display:none"></button>
+            </div>
+          </div>
+          <div id="actionableTable"></div>
+        </section>
+      </div>
+
+      <!-- Tab 2: Audience Analytics (Cookie-Free Sessions, Funnels, Channels & Tech) -->
+      <div class="tab-panel" id="tabPanel-analytics" role="tabpanel" aria-labelledby="tabBtn-analytics" tabindex="0">
+        <section class="kpis-analytics" id="analyticsKpis"></section>
+
+        <section class="grid-2">
+          <div class="card">
+            <div class="panel-header">
+              <h2>Acquisition Channels</h2>
+              <span class="hint" id="channelsHint">Cookie-free session entry attribution</span>
+            </div>
+            <div id="channelsTable"></div>
+          </div>
+
+          <div class="card">
+            <div class="panel-header">
+              <h2>External Referrers &amp; Campaigns</h2>
+              <span class="hint" id="extReferersHint">Self-referrals excluded</span>
+            </div>
+            <div id="externalReferersBody"></div>
+          </div>
+        </section>
+
+        <section class="card card-wide" style="margin-bottom: 16px;">
+          <div class="panel-header">
+            <h2>Top Pages &amp; Entry / Exit Funnel</h2>
+            <span class="hint" id="topPagesHint">Human HTML pageviews, landing bounce rate &amp; download assists</span>
+          </div>
+          <div id="analyticsPagesTable"></div>
+        </section>
+
+        <section class="card card-wide" style="margin-bottom: 16px;">
+          <div class="panel-header">
+            <h2>Visitor Geography</h2>
+            <span class="hint" id="visitorGeoHint">Human sessions, unique visitors &amp; download conversions by country</span>
+          </div>
+          <div id="visitorCountriesTable"></div>
+        </section>
+
+        <section class="grid-3">
+          <div class="card">
+            <div class="panel-header">
+              <h2>Devices</h2>
+              <span class="hint">By human session</span>
+            </div>
+            <div id="devicesTable"></div>
+          </div>
+
+          <div class="card">
+            <div class="panel-header">
+              <h2>Operating Systems</h2>
+              <span class="hint">By human session</span>
+            </div>
+            <div id="osTable"></div>
+          </div>
+
+          <div class="card">
+            <div class="panel-header">
+              <h2>Browsers</h2>
+              <span class="hint">By human session</span>
+            </div>
+            <div id="browsersTable"></div>
+          </div>
+        </section>
+
+        <section class="grid-2" style="margin-bottom: 0;">
+          <div class="card">
+            <div class="panel-header">
+              <h2>Visitor Activity Heatmap</h2>
+              <span class="hint" id="heatmapHint">Local day &amp; hour</span>
+            </div>
+            <div id="heatmapBody"></div>
+          </div>
+
+          <div class="card">
+            <div class="panel-header">
+              <h2>Crawler &amp; AI Bot Intelligence</h2>
+              <span class="hint" id="crawlersHint">Search indexers, AI/LLM bots &amp; llms.txt</span>
+            </div>
+            <div id="crawlersBody"></div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Tab 3: Requests & IPs -->
+      <div class="tab-panel" id="tabPanel-traffic" role="tabpanel" aria-labelledby="tabBtn-traffic" tabindex="0">
+        <section class="grid-2">
+          <div class="card">
+            <div class="panel-header">
+              <h2>Top Requested Paths</h2>
+              <span class="hint">Query strings normalized</span>
+            </div>
+            <div id="topPathsTable"></div>
+          </div>
+
+          <div class="card">
+            <div class="panel-header">
+              <h2>Top Referrers</h2>
+              <span class="hint">Excluding direct traffic</span>
+            </div>
+            <div id="topReferersTable"></div>
+          </div>
+        </section>
+
+        <section class="card card-wide" id="geoTrafficSetupCard" style="display:none; margin-bottom: 16px;">
+          <div class="panel-header">
+            <h2>Geographic &amp; Autonomous System (ASN) Intelligence</h2>
+            <span class="hint">Offline .mmdb enrichment</span>
+          </div>
+          <div class="geo-setup-note">
+            <span>No offline <code>.mmdb</code> databases found yet. Run <code>sudo /usr/share/doc/webstats/update-geoip.sh</code> (or place DB-IP Lite / MaxMind GeoLite2 Country &amp; ASN <code>.mmdb</code> files in <code>/var/lib/GeoIP</code>) and click <strong>Rescan Logs</strong>.</span>
+          </div>
+        </section>
+
+        <section class="card card-wide" id="networkMixCard" style="display:none; margin-bottom: 16px;">
+          <div class="panel-header">
+            <h2>Network Origin Mix (ASN Classification)</h2>
+            <span class="hint" id="networkMixHint">ISP vs Cloud / Datacenter vs CDN</span>
+          </div>
+          <div id="networkMixBody"></div>
+        </section>
+
+        <section class="grid-2" id="geoTrafficGrid" style="display:none;">
+          <div class="card">
+            <div class="panel-header">
+              <h2>Top Countries</h2>
+              <span class="hint" id="topCountriesHint">By request volume</span>
+            </div>
+            <div id="topCountriesTable"></div>
+          </div>
+
+          <div class="card">
+            <div class="panel-header">
+              <h2>Top Autonomous Systems (ASNs)</h2>
+              <span class="hint" id="topAsnsHint">Network operators &amp; cloud providers</span>
+            </div>
+            <div id="topAsnsTable"></div>
+          </div>
+        </section>
+
+        <section class="grid-2">
+          <div class="card">
+            <div class="panel-header panel-header--stacked">
+              <div class="panel-title">
+                <h2>Top Client IPs</h2>
+                <span class="hint">Click any IP for forensic request &amp; ErrorLog trail</span>
+              </div>
+              <div class="ip-lookup-bar">
+                <input type="text" id="ipSearchInput" class="ip-lookup-input" placeholder="Inspect IP..." aria-label="Inspect activity for a specific IP address" spellcheck="false" autocomplete="off">
+                <button type="button" class="btn-mini" id="ipSearchBtn">Inspect</button>
+              </div>
+            </div>
+            <div id="topIpsTable"></div>
+          </div>
+
+          <div class="card">
+            <div class="panel-header">
+              <h2>Top User Agents</h2>
+              <span class="hint">Clients &amp; crawlers</span>
+            </div>
+            <div id="topUasTable"></div>
+          </div>
+        </section>
+
+        <section class="card card-wide" id="vhostsCard" style="display:none;">
+          <div class="panel-header">
+            <h2>Virtual Hosts</h2>
+            <span class="hint">Traffic per vhost</span>
+          </div>
+          <div id="topVhostsTable"></div>
+        </section>
+      </div>
+
+      <!-- Tab 3: Content & Downloads -->
+      <div class="tab-panel" id="tabPanel-content" role="tabpanel" aria-labelledby="tabBtn-content" tabindex="0">
+        <div class="card empty" id="contentTabEmpty" style="display:none;">
+          No website DocumentRoot configured or discovered on this host.
+        </div>
+
+        <section class="card card-wide" id="downloadsCard" style="display:none; margin-bottom: 16px;">
+          <div class="panel-header">
+            <h2>Release Downloads &amp; SHA-256 Integrity</h2>
+            <span class="hint" id="downloadsHint">Verified against on-disk archive size &amp; SHA256SUMS.txt</span>
+          </div>
+          <div id="downloadsTable"></div>
+        </section>
+
+        <section class="grid-2" id="contentAuditSection" style="display:none; margin-bottom: 0;">
+          <div class="card">
+            <div class="panel-header">
+              <h2>Website Content &amp; Link Audit</h2>
+              <span class="hint" id="contentAuditHint">DocumentRoot ground-truth checks</span>
+            </div>
+            <div id="contentAuditBody"></div>
+          </div>
+
+          <div class="card">
+            <div class="panel-header">
+              <h2>Static Asset Bandwidth &amp; Cache Hit Rate</h2>
+              <span class="hint">HTTP 200 vs 304 revalidation efficiency</span>
+            </div>
+            <div id="heavyAssetsTable"></div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Tab 5: Security & Error Logs -->
+      <div class="tab-panel" id="tabPanel-security" role="tabpanel" aria-labelledby="tabBtn-security" tabindex="0">
+        <section class="grid-2" id="securityGrid" style="margin-bottom: 0;">
+          <div class="card" id="errorLogsCard" style="display:none;">
+            <div class="panel-header">
+              <h2>Apache Error Logs</h2>
+              <span class="hint" id="errorLogsHint">Server warnings vs blocked scanner probes</span>
+            </div>
+            <div id="errorLogsBody"></div>
+          </div>
+
+          <div class="card">
+            <div class="panel-header">
+              <h2>Scanner &amp; Sinkhole Noise</h2>
+              <span class="hint" id="noiseHint">Filtered exploit probes &amp; raw-IP blocks</span>
+            </div>
+            <div id="scannerNoiseTable"></div>
+          </div>
+        </section>
+
+        <section class="card card-wide" id="scannerGeoCard" style="display:none; margin-top: 16px;">
+          <div class="panel-header panel-header--stacked">
+            <div class="panel-title">
+              <h2>Scanner &amp; Attack Origins (GeoIP / ASN)</h2>
+              <span class="hint" id="scannerGeoHint">Countries &amp; hosting networks behind filtered exploit probes and sinkhole traffic</span>
+            </div>
+          </div>
+          <div id="scannerGeoMix" style="margin-bottom: 14px;"></div>
+          <div class="grid-2" style="margin-bottom: 0;">
+            <div>
+              <div class="sub-heading" style="margin-top:0">Top Probe Source Countries</div>
+              <div id="scannerCountriesTable"></div>
+            </div>
+            <div>
+              <div class="sub-heading" style="margin-top:0">Top Probe Source ASNs &amp; Cloud Hosts</div>
+              <div id="scannerAsnsTable"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Tab 6: Server & Log Files -->
+      <div class="tab-panel" id="tabPanel-server" role="tabpanel" aria-labelledby="tabBtn-server" tabindex="0">
+        <section class="card card-wide" id="httpdAuditCard" style="display:none; margin-bottom: 16px;">
+          <div class="panel-header">
+            <h2>Apache httpd Configuration &amp; VHost Posture</h2>
+            <span class="hint" id="httpdAuditHint">/etc/httpd</span>
+          </div>
+          <div id="httpdAuditBody"></div>
+        </section>
+
+        <section class="card card-wide" id="geoipDbsCard" style="display:none; margin-bottom: 16px;">
+          <div class="panel-header">
+            <h2>Loaded GeoIP &amp; ASN Databases</h2>
+            <span class="hint" id="geoipDbsHint">Auto-reloaded on file change</span>
+          </div>
+          <div id="geoipDbsTable"></div>
+        </section>
+
+        <section class="card card-wide">
+          <div class="panel-header">
+            <h2>Discovered Log Files</h2>
+            <span class="hint">Files read from configured log directory</span>
+          </div>
+          <div id="sourceFilesTable"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <footer class="app-footer" id="appFooter" aria-label="webstats runtime statistics">
+    <div class="footer-left">
+      <span class="footer-brand">webstats <span id="footerVersion">v__WEBSTATS_VERSION__</span></span>
+      <span>&middot;</span>
+      <span id="footerUptime" title="Daemon uptime since start">Uptime: —</span>
+      <span id="footerDbipWrap" style="display:none">&middot; <a href="https://db-ip.com" target="_blank" rel="noopener noreferrer" class="footer-attr" title="DB-IP Lite Creative Commons Attribution 4.0">IP Geolocation by DB-IP</a></span>
+    </div>
+    <div class="footer-metrics">
+      <span class="footer-pill" id="footerMem" title="Process Resident Set Size (working set) and peak high-water mark">RSS: —</span>
+      <span class="footer-pill" id="footerCpu" title="Cumulative user + kernel CPU time and rolling CPU utilization">CPU: —</span>
+      <span class="footer-pill" id="footerThreads" style="display:none" title="Active OS threads in webstats process">Threads: —</span>
+      <span class="footer-pill" id="footerDataset" title="In-memory parsed log entries and cached report payloads">In-Memory: —</span>
+    </div>
+  </footer>
+</div>
+
+<div class="modal-backdrop" id="errorModal" role="dialog" aria-modal="true" aria-labelledby="errorModalTitle" style="display:none">
+  <div class="modal-dialog">
+    <div class="modal-header">
+      <div>
+        <div class="modal-badges" id="errorModalBadges"></div>
+        <h3 class="modal-title" id="errorModalTitle">Apache Error Event</h3>
+      </div>
+      <button type="button" class="modal-close" id="errorModalClose" aria-label="Close explanation dialog">&times;</button>
+    </div>
+    <div class="modal-body" id="errorModalBody"></div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="ipModal" role="dialog" aria-modal="true" aria-labelledby="ipModalTitle" style="display:none; z-index: 220;">
+  <div class="modal-dialog modal-dialog--wide">
+    <div class="modal-header">
+      <div style="min-width:0">
+        <div class="modal-badges" id="ipModalBadges"></div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <h3 class="modal-title" id="ipModalTitle" style="font-family:var(--mono)">Client IP Inspector</h3>
+          <button type="button" class="btn-mini" id="ipModalCopyBtn" title="Copy IP address to clipboard">Copy IP</button>
+        </div>
+      </div>
+      <button type="button" class="modal-close" id="ipModalClose" aria-label="Close IP inspector dialog">&times;</button>
+    </div>
+    <div class="modal-body" id="ipModalBody"></div>
+  </div>
+</div>
+
+<script>
+const TAB_ORDER = ['overview', 'analytics', 'traffic', 'content', 'security', 'server'];
+
+const state = {
+  activeTab: 'overview',
+  range: 'all',
+  excludeBots: false,
+  excludeNoise: true,
+  vhost: '',
+  showResolved: false,
+  showIgnored: false
+};
+
+function setTabPill(elId, text, tone) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  el.textContent = text;
+  el.className = 'tab-pill' + (tone ? ' pill-' + tone : '');
+}
+
+function switchTab(tabId, opts) {
+  const target = TAB_ORDER.includes(tabId) ? tabId : 'overview';
+  state.activeTab = target;
+  const focusBtn = opts && opts.focus;
+  const updateHash = !opts || opts.updateHash !== false;
+
+  TAB_ORDER.forEach(id => {
+    const btn = document.getElementById('tabBtn-' + id);
+    const panel = document.getElementById('tabPanel-' + id);
+    const isActive = id === target;
+    if (btn) {
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      btn.setAttribute('tabindex', isActive ? '0' : '-1');
+      if (isActive && focusBtn) {
+        btn.focus();
+      }
+    }
+    if (panel) {
+      panel.classList.toggle('active', isActive);
+    }
+  });
+
+  if (updateHash && typeof history.replaceState === 'function') {
+    const nextHash = target === 'overview' ? location.pathname + location.search : '#' + target;
+    history.replaceState(null, '', nextHash);
+  }
+
+  if (target === 'overview' && lastTimelineBuckets.length > 0) {
+    requestAnimationFrame(() => renderTimeline(lastTimelineBuckets));
+  }
+}
+
+function updateTabBadges(data, openActionable, hasGroundTruth) {
+  const s = data.summary || {};
+
+  // 1. Overview: open actionable site issues (untruncated server count when available)
+  const openIssuesCount = typeof s.open_issue_count === 'number'
+    ? s.open_issue_count
+    : (Array.isArray(data.actionable_issues) ? data.actionable_issues.length : 0);
+  if (openActionable > 0 || openIssuesCount > 0) {
+    setTabPill('tabBadgeOverview', fmtNum(openIssuesCount || openActionable) + ' open', 'err');
+  } else {
+    setTabPill('tabBadgeOverview', hasGroundTruth ? 'Clean' : '0', 'ok');
+  }
+
+  // 2. Audience Analytics: human 30m sessions
+  const an = data.analytics;
+  if (an) {
+    setTabPill('tabBadgeAnalytics', fmtCompact(an.human_sessions) + ' visits', '');
+  } else {
+    setTabPill('tabBadgeAnalytics', '-', '');
+  }
+
+  // 3. Requests & IPs: raw HTTP requests in window
+  setTabPill('tabBadgeTraffic', fmtCompact(s.total_requests) + ' hits', '');
+
+  // 4. Content & Downloads: integrity/link/dotfile/security.txt health or file count
+  const ca = data.content_audit;
+  if (!ca) {
+    setTabPill('tabBadgeContent', 'n/a', '');
+  } else {
+    const brokenLinks = Array.isArray(ca.broken_source_links) ? ca.broken_source_links.length : 0;
+    const downloads = Array.isArray(ca.downloads) ? ca.downloads : [];
+    const badSha = downloads.filter(d => d.sha256_status === 'mismatch' || d.sha256_status === 'missing_on_disk').length;
+    const unlistedSha = downloads.filter(d => d.sha256_status === 'unlisted').length;
+    const exposed = Array.isArray(ca.exposed_artifacts) ? ca.exposed_artifacts : [];
+    const exposedErr = exposed.filter(e => !e.protected_by_httpd && e.severity === 'err').length;
+    const exposedWarn = exposed.filter(e => !e.protected_by_httpd && e.severity === 'warn').length;
+    const st = ca.security_txt;
+    const secErr = st && (st.status === 'expired' || st.status === 'invalid') ? 1 : 0;
+    const secWarn = st && st.status === 'expiring_soon' ? 1 : 0;
+    const sm = ca.sitemap || {};
+    const smDrift = (sm.missing_on_disk?.length || 0) + (sm.unlisted_html_pages?.length || 0);
+
+    const errTotal = brokenLinks + badSha + exposedErr + secErr;
+    const warnTotal = smDrift + unlistedSha + exposedWarn + secWarn;
+    if (errTotal > 0) {
+      setTabPill('tabBadgeContent', fmtCompact(errTotal) + ' alert' + (errTotal === 1 ? '' : 's'), 'err');
+    } else if (warnTotal > 0) {
+      setTabPill('tabBadgeContent', fmtCompact(warnTotal) + ' warn', 'warn');
+    } else {
+      setTabPill('tabBadgeContent', fmtCompact(ca.total_files) + ' files', 'ok');
+    }
+  }
+
+  // 5. Security & Error Logs: post-diagnosis warn/err/clean status matching the card header
+  const el = data.error_logs;
+  const errEvents = Number(el?.error_event_count || 0);
+  const warnEvents = Number(el?.warn_event_count || 0);
+  const actEvents = errEvents + warnEvents;
+  if (errEvents > 0) {
+    setTabPill('tabBadgeSecurity', fmtCompact(actEvents) + ' err', 'err');
+  } else if (warnEvents > 0) {
+    setTabPill('tabBadgeSecurity', fmtCompact(warnEvents) + ' warn', 'warn');
+  } else {
+    setTabPill('tabBadgeSecurity', '0 clean', 'ok');
+  }
+
+  // 6. Server & Log Files: httpd posture findings & log file errors
+  const ha = data.httpd_audit;
+  const findings = (ha && Array.isArray(ha.findings)) ? ha.findings : [];
+  const errFindings = findings.filter(f => f.severity === 'err').length;
+  const warnFindings = findings.filter(f => f.severity === 'warn').length;
+  const srcFiles = Array.isArray(data.source_files) ? data.source_files : [];
+  const fileErrs = srcFiles.filter(f => Boolean(f.error)).length;
+  if (errFindings + fileErrs > 0) {
+    setTabPill('tabBadgeServer', fmtCompact(errFindings + fileErrs) + ' err', 'err');
+  } else if (warnFindings > 0) {
+    setTabPill('tabBadgeServer', fmtCompact(warnFindings) + ' warn', 'warn');
+  } else {
+    setTabPill('tabBadgeServer', fmtCompact(srcFiles.length) + ' logs', '');
+  }
+}
+
+let lastReportData = null;
+
+function fmtNum(n) {
+  const v = Number(n);
+  return (Number.isFinite(v) ? v : 0).toLocaleString();
+}
+
+function fmtCompact(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return '0';
+  if (v >= 1000000) return (v / 1000000).toFixed(v >= 10000000 ? 0 : 1) + 'M';
+  if (v >= 10000) return (v / 1000).toFixed(v >= 100000 ? 0 : 1) + 'K';
+  return v.toLocaleString();
+}
+
+function fmtFixed(n, digits) {
+  const v = Number(n);
+  return (Number.isFinite(v) ? v : 0).toFixed(digits === undefined ? 1 : digits);
+}
+
+function safeRender(name, fn) {
+  try {
+    fn();
+  } catch (err) {
+    console.error('webstats render section failed (' + name + '):', err);
+  }
+}
+
+function preserveFocusInContainer(containerEl, updateFn) {
+  if (!containerEl) {
+    updateFn();
+    return;
+  }
+  let selector = null;
+  const active = document.activeElement;
+  if (active && containerEl.contains(active)) {
+    const igPath = active.getAttribute('data-ignore-path');
+    const igAct = active.getAttribute('data-ignore-action');
+    const errKind = active.getAttribute('data-err-kind');
+    const errIdx = active.getAttribute('data-err-idx');
+    if (igPath && igAct) {
+      selector = `button[data-ignore-action="${CSS.escape(igAct)}"][data-ignore-path="${CSS.escape(igPath)}"]`;
+    } else if (errKind && errIdx !== null) {
+      selector = `button[data-err-kind="${CSS.escape(errKind)}"][data-err-idx="${CSS.escape(errIdx)}"]`;
+    }
+  }
+  updateFn();
+  if (selector) {
+    const nextFocus = containerEl.querySelector(selector);
+    if (nextFocus && typeof nextFocus.focus === 'function') {
+      nextFocus.focus({ preventScroll: true });
+    }
+  }
+}
+
+function fmtBytes(b) {
+  b = Number(b || 0);
+  if (b < 1024) return b + ' B';
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let idx = -1;
+  do { b /= 1024; idx++; } while (b >= 1024 && idx < units.length - 1);
+  return b.toFixed(b >= 100 ? 0 : b >= 10 ? 1 : 2) + ' ' + units[idx];
+}
+
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function methodTooltip(method) {
+  if (method === '(malformed)') return 'Non-HTTP or malformed request line (e.g. raw TLS handshake, Stratum/scanner payload)';
+  if (method === '(empty)') return 'Connection closed or timed out (408) without a request line';
+  if (method === '(other)') return 'Non-standard or scanner-fuzzed HTTP verb';
+  return method;
+}
+
+function statusColor(code) {
+  if (code >= 500) return 'var(--red)';
+  if (code >= 400) return 'var(--amber)';
+  if (code >= 300) return 'var(--cyan)';
+  return 'var(--green)';
+}
+
+let activeController = null;
+let requestSeq = 0;
+const etagByQuery = new Map();
+let lastRenderedSignature = '';
+let lastVhostListKey = null;
+let hasActiveError = false;
+let lastValidWindowText = '';
+
+function showError(msg) {
+  const el = document.getElementById('windowInfo');
+  el.textContent = msg;
+  el.style.color = 'var(--red)';
+  hasActiveError = true;
+}
+
+function clearErrorIfRecovered() {
+  if (!hasActiveError) return;
+  hasActiveError = false;
+  const el = document.getElementById('windowInfo');
+  el.style.color = '';
+  if (lastValidWindowText) {
+    el.textContent = lastValidWindowText;
+  }
+}
+
+const UI_BUILD_VERSION = '__WEBSTATS_VERSION__';
+let versionReloadPending = false;
+
+async function maybeReloadForVersionChange(serverVersion) {
+  if (
+    versionReloadPending ||
+    !serverVersion ||
+    !UI_BUILD_VERSION ||
+    UI_BUILD_VERSION.includes('__')
+  ) {
+    return false;
+  }
+  if (serverVersion === UI_BUILD_VERSION) {
+    try {
+      sessionStorage.removeItem('webstats_reloaded_for_version');
+    } catch (_) {}
+    return false;
+  }
+  try {
+    if (sessionStorage.getItem('webstats_reloaded_for_version') === serverVersion) {
+      return false;
+    }
+    sessionStorage.setItem('webstats_reloaded_for_version', serverVersion);
+    sessionStorage.setItem('webstats_reload_filters', JSON.stringify({
+      range: state.range,
+      excludeBots: state.excludeBots,
+      excludeNoise: state.excludeNoise,
+      vhost: state.vhost
+    }));
+  } catch (_) {
+    return false;
+  }
+  versionReloadPending = true;
+  try {
+    await fetch(location.pathname + location.search, {
+      cache: 'reload',
+      headers: { 'Pragma': 'no-cache' }
+    });
+  } catch (_) {}
+  location.reload();
+  return true;
+}
+
+function fmtCpuTime(ms) {
+  ms = Math.max(0, Number(ms || 0));
+  if (ms < 1000) return Math.round(ms) + ' ms';
+  const secs = ms / 1000;
+  if (secs < 60) return secs.toFixed(secs >= 10 ? 1 : 2) + ' s';
+  const mins = Math.floor(secs / 60);
+  const rem = Math.round(secs % 60);
+  return `${mins}m ${String(rem).padStart(2, '0')}s`;
+}
+
+async function fetchRuntimeHealth() {
+  try {
+    const res = await fetch('api/health');
+    if (!res.ok) return;
+    const h = await res.json();
+    if (!h) return;
+    if (await maybeReloadForVersionChange(h.version)) {
+      return;
+    }
+    if (h.version) {
+      const fv = document.getElementById('footerVersion');
+      if (fv) fv.textContent = 'v' + h.version;
+    }
+    const p = h.process || {};
+    const upEl = document.getElementById('footerUptime');
+    if (upEl && typeof p.uptime_secs === 'number') {
+      upEl.textContent = 'Uptime: ' + fmtDuration(p.uptime_secs);
+    }
+    const memEl = document.getElementById('footerMem');
+    if (memEl) {
+      if (typeof p.rss_bytes === 'number') {
+        const peakStr = (typeof p.peak_rss_bytes === 'number' && p.peak_rss_bytes > 0)
+          ? ` (peak ${fmtBytes(p.peak_rss_bytes)})`
+          : '';
+        memEl.textContent = `RSS: ${fmtBytes(p.rss_bytes)}${peakStr}`;
+      } else {
+        memEl.textContent = 'RSS: n/a';
+      }
+    }
+    const cpuEl = document.getElementById('footerCpu');
+    if (cpuEl) {
+      if (typeof p.cpu_time_ms === 'number') {
+        const pctStr = typeof p.cpu_usage_pct === 'number'
+          ? ` (${fmtFixed(p.cpu_usage_pct, p.cpu_usage_pct >= 10 ? 1 : 2)}%)`
+          : '';
+        cpuEl.textContent = `CPU: ${fmtCpuTime(p.cpu_time_ms)}${pctStr}`;
+      } else {
+        cpuEl.textContent = 'CPU: n/a';
+      }
+    }
+    const thrEl = document.getElementById('footerThreads');
+    if (thrEl) {
+      if (typeof p.threads === 'number' && p.threads > 0) {
+        thrEl.style.display = '';
+        thrEl.textContent = `Threads: ${fmtNum(p.threads)}`;
+      } else {
+        thrEl.style.display = 'none';
+      }
+    }
+    const dsEl = document.getElementById('footerDataset');
+    if (dsEl) {
+      const reqs = Number(h.entries_loaded || 0) + Number(h.error_entries_loaded || 0);
+      const scanned = Number(h.entries_scanned || h.entries_loaded || 0);
+      const logs = Number(h.files_discovered || 0) + Number(h.error_files_discovered || 0);
+      const cached = Number(h.report_cache_entries || 0);
+      dsEl.textContent = `In-Memory: ${fmtCompact(reqs)} events · ${fmtNum(logs)} logs · ${fmtNum(cached)} cached`;
+      dsEl.title = scanned > Number(h.entries_loaded || 0)
+        ? `${fmtNum(h.entries_loaded)} in-memory access entries (${fmtNum(scanned)} total scanned; raw scanner noise streamed on demand) + ${fmtNum(h.error_entries_loaded)} error_log entries across ${fmtNum(h.files_discovered)} access & ${fmtNum(h.error_files_discovered)} error log files (${fmtNum(cached)} compiled report(s) cached, last scan ${fmtNum(h.scan_duration_ms)} ms)`
+        : `${fmtNum(h.entries_loaded)} access entries + ${fmtNum(h.error_entries_loaded)} error_log entries across ${fmtNum(h.files_discovered)} access & ${fmtNum(h.error_files_discovered)} error log files (${fmtNum(cached)} compiled report(s) cached, last scan ${fmtNum(h.scan_duration_ms)} ms)`;
+    }
+  } catch (_) {}
+}
+
+async function fetchStats(opts) {
+  const isBackgroundPoll = Boolean(opts && opts.isBackgroundPoll);
+  const retriedVhostReset = Boolean(opts && opts.retriedVhostReset);
+  if (activeController) {
+    if (isBackgroundPoll) return;
+    activeController.abort();
+  }
+  const controller = new AbortController();
+  activeController = controller;
+  const seq = ++requestSeq;
+
+  const params = new URLSearchParams({
+    range: state.range,
+    exclude_bots: String(state.excludeBots),
+    exclude_noise: String(state.excludeNoise)
+  });
+  if (state.vhost) params.set('vhost', state.vhost);
+  const queryStr = params.toString();
+
+  const headers = {};
+  if (isBackgroundPoll && etagByQuery.has(queryStr)) {
+    headers['If-None-Match'] = etagByQuery.get(queryStr);
+  }
+
+  if (!state.excludeNoise && !isBackgroundPoll && !etagByQuery.has(queryStr)) {
+    const winEl = document.getElementById('windowInfo');
+    if (winEl) winEl.textContent = 'Streaming raw logs from disk...';
+  }
+
+  try {
+    const res = await fetch('api/stats?' + queryStr, {
+      headers,
+      signal: controller.signal
+    });
+    if (res.status === 304) {
+      if (seq === requestSeq) {
+        clearErrorIfRecovered();
+      }
+      fetchRuntimeHealth();
+      return;
+    }
+    // Auto-recover if a previously selected `state.vhost` aged out of rotated logs (HTTP 400)
+    if (res.status === 400 && state.vhost && !retriedVhostReset) {
+      state.vhost = '';
+      const vhSel = document.getElementById('vhostSelect');
+      if (vhSel) vhSel.value = '';
+      lastRenderedSignature = '';
+      if (activeController === controller) {
+        activeController = null;
+      }
+      return fetchStats({ isBackgroundPoll, retriedVhostReset: true });
+    }
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error(detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status}`);
+    }
+    const etag = res.headers.get('etag');
+    const data = await res.json();
+    if (seq !== requestSeq) return;
+    const s = data.summary || {};
+    if (await maybeReloadForVersionChange(s.version)) {
+      return;
+    }
+    const sig = etag
+      ? `${queryStr}|${etag}`
+      : `${queryStr}|${s.scanned_at || ''}|${s.total_requests || 0}|${s.ignored_actionable_errors || 0}|${(data.ignored_issues || []).length}`;
+    if (isBackgroundPoll && sig === lastRenderedSignature) {
+      clearErrorIfRecovered();
+      return;
+    }
+    render(data);
+    lastRenderedSignature = sig;
+    fetchRuntimeHealth();
+    if (etag) {
+      if (etagByQuery.size >= 32 && !etagByQuery.has(queryStr)) {
+        const oldest = etagByQuery.keys().next().value;
+        etagByQuery.delete(oldest);
+      }
+      etagByQuery.set(queryStr, etag);
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+    if (seq !== requestSeq) return;
+    showError('Failed to load stats: ' + (err && err.message ? err.message : String(err)));
+  } finally {
+    if (activeController === controller) {
+      activeController = null;
+    }
+  }
+}
+
+function updateActionableToggleButtons(resolvedIssues, ignoredIssues) {
+  const toggleResolvedBtn = document.getElementById('toggleResolvedBtn');
+  if (resolvedIssues.length > 0) {
+    toggleResolvedBtn.style.display = '';
+    toggleResolvedBtn.classList.toggle('active', state.showResolved);
+    toggleResolvedBtn.setAttribute('aria-pressed', state.showResolved ? 'true' : 'false');
+    toggleResolvedBtn.textContent = state.showResolved
+      ? `Hide Resolved (${fmtNum(resolvedIssues.length)})`
+      : `Resolved (${fmtNum(resolvedIssues.length)})`;
+  } else {
+    state.showResolved = false;
+    toggleResolvedBtn.setAttribute('aria-pressed', 'false');
+    toggleResolvedBtn.style.display = 'none';
+  }
+
+  const toggleIgnoredBtn = document.getElementById('toggleIgnoredBtn');
+  if (ignoredIssues.length > 0) {
+    toggleIgnoredBtn.style.display = '';
+    toggleIgnoredBtn.classList.toggle('active', state.showIgnored);
+    toggleIgnoredBtn.setAttribute('aria-pressed', state.showIgnored ? 'true' : 'false');
+    toggleIgnoredBtn.textContent = state.showIgnored
+      ? `Hide Won't Fix (${fmtNum(ignoredIssues.length)})`
+      : `Won't Fix (${fmtNum(ignoredIssues.length)})`;
+  } else {
+    state.showIgnored = false;
+    toggleIgnoredBtn.setAttribute('aria-pressed', 'false');
+    toggleIgnoredBtn.style.display = 'none';
+  }
+
+  document.getElementById('actionableHeaderActions').style.display =
+    (resolvedIssues.length > 0 || ignoredIssues.length > 0) ? '' : 'none';
+}
+
+function render(data) {
+  lastReportData = data;
+  const availableVhosts = Array.isArray(data.available_vhosts) ? data.available_vhosts : [];
+  if (state.vhost && !availableVhosts.includes(state.vhost)) {
+    state.vhost = '';
+    fetchStats();
+    return;
+  }
+
+  const s = data.summary || {};
+  if (s.version) {
+    document.getElementById('versionBadge').textContent = 'v' + s.version;
+  }
+  document.getElementById('logDirBadge').textContent = s.log_dir || '/var/log/httpd';
+
+  const httpdBadge = document.getElementById('httpdBadge');
+  if (data.httpd_audit && Array.isArray(data.httpd_audit.files_loaded)) {
+    httpdBadge.style.display = '';
+    httpdBadge.textContent = `httpd: ${data.httpd_audit.files_loaded.length} confs`;
+    httpdBadge.title = data.httpd_audit.httpd_dir || '';
+  } else {
+    httpdBadge.style.display = 'none';
+  }
+
+  const webRootBadge = document.getElementById('webRootBadge');
+  if (data.content_audit) {
+    webRootBadge.style.display = '';
+    webRootBadge.textContent = `webroot: ${fmtNum(data.content_audit.total_files)} files`;
+    webRootBadge.title = data.content_audit.web_root || '';
+  } else {
+    webRootBadge.style.display = 'none';
+  }
+
+  const geoipBadge = document.getElementById('geoipBadge');
+  if (geoipBadge) {
+    const g = data.geoip;
+    const dbipWrap = document.getElementById('footerDbipWrap');
+    if (g && g.loaded && Array.isArray(g.databases) && g.databases.length > 0) {
+      geoipBadge.style.display = '';
+      geoipBadge.textContent = `geoip: ${g.databases.length} ${g.databases.length === 1 ? 'db' : 'dbs'}`;
+      geoipBadge.title = g.databases.map(d => `${d.file_name} (${d.database_type})`).join(', ');
+      const usesDbip = g.databases.some(d =>
+        /dbip|db-ip/i.test(String(d.database_type || '')) || /dbip|db-ip/i.test(String(d.file_name || ''))
+      );
+      if (dbipWrap) dbipWrap.style.display = usesDbip ? '' : 'none';
+    } else {
+      geoipBadge.style.display = 'none';
+      if (dbipWrap) dbipWrap.style.display = 'none';
+    }
+  }
+
+  const windowEl = document.getElementById('windowInfo');
+  windowEl.style.color = '';
+  hasActiveError = false;
+  if (s.first_timestamp && s.last_timestamp) {
+    windowEl.textContent =
+      `Window: ${new Date(s.first_timestamp).toLocaleString()} — ${new Date(s.last_timestamp).toLocaleString()}`;
+  } else {
+    windowEl.textContent = 'No matching log entries in selected window.';
+  }
+  lastValidWindowText = windowEl.textContent;
+
+  let scanText = s.scanned_at
+    ? `Last scan: ${new Date(s.scanned_at).toLocaleTimeString()} (${fmtNum(s.scan_duration_ms)} ms)`
+    : '';
+  if (typeof s.data_age_secs === 'number' && s.data_age_secs > 86400) {
+    scanText += ` · newest log ${Math.floor(s.data_age_secs / 86400)}d ago`;
+  }
+  document.getElementById('scanInfo').textContent = scanText;
+
+  // VHost dropdown (only rebuild <option> DOM nodes when available_vhosts changes)
+  const vhSelect = document.getElementById('vhostSelect');
+  if (availableVhosts.length > 0) {
+    vhSelect.style.display = '';
+    const vhostKey = availableVhosts.join('\0');
+    if (vhostKey !== lastVhostListKey) {
+      lastVhostListKey = vhostKey;
+      vhSelect.innerHTML = '<option value="">All vhosts</option>' +
+        availableVhosts.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+    }
+    vhSelect.value = state.vhost;
+  } else {
+    lastVhostListKey = null;
+    vhSelect.style.display = 'none';
+  }
+
+  // KPIs
+  document.getElementById('kpiRequests').textContent = fmtNum(s.total_requests);
+  document.getElementById('kpiHumanBot').textContent =
+    `${fmtNum(s.human_requests)} human · ${fmtNum(s.bot_requests)} bot`;
+  document.getElementById('kpiVisitors').textContent = fmtNum(s.unique_visitors);
+  if (data.analytics) {
+    document.getElementById('kpiVisitorsSub').textContent =
+      `${fmtNum(data.analytics.human_sessions)} human sessions · ${fmtNum(data.analytics.human_pageviews)} pageviews`;
+  } else {
+    document.getElementById('kpiVisitorsSub').textContent = 'Distinct client IPs';
+  }
+  document.getElementById('kpiBytes').textContent = fmtBytes(s.total_bytes);
+  const avg = s.total_requests > 0 ? s.total_bytes / s.total_requests : 0;
+  document.getElementById('kpiAvgBytes').textContent = `Avg ${fmtBytes(avg)} / request`;
+  document.getElementById('kpiErrorRate').textContent = fmtFixed(s.actionable_error_rate_pct, 2) + '%';
+  const hasGroundTruth = Boolean(data.httpd_audit || data.content_audit);
+  const openActionable = typeof s.open_actionable_errors === 'number' ? s.open_actionable_errors : Number(s.actionable_errors || 0);
+  const resolvedActionable = Number(s.resolved_actionable_errors || 0);
+  const ignoredHits = Number(s.ignored_actionable_errors || 0);
+  let actionableSummary = (hasGroundTruth && resolvedActionable > 0)
+    ? `${fmtNum(openActionable)} open · ${fmtNum(resolvedActionable)} resolved`
+    : `${fmtNum(s.actionable_errors)} actionable`;
+  if (ignoredHits > 0) {
+    actionableSummary += ` · ${fmtNum(ignoredHits)} won't fix`;
+  }
+  document.getElementById('kpiErrorSplit').textContent = state.excludeNoise
+    ? `${actionableSummary} · ${fmtNum(s.scanner_noise_requests)} noise hidden`
+    : `${actionableSummary} · ${fmtNum(s.scanner_noise_requests)} noise (raw ${fmtFixed(s.error_rate_pct, 1)}%)`;
+
+  document.getElementById('actionableHint').textContent = hasGroundTruth
+    ? 'Live-checked against DocumentRoot & httpd rules'
+    : 'Broken assets/links, 5xx & metadata';
+
+  const resolvedIssues = Array.isArray(data.resolved_issues) ? data.resolved_issues : [];
+  const ignoredIssues = Array.isArray(data.ignored_issues) ? data.ignored_issues : [];
+  updateActionableToggleButtons(resolvedIssues, ignoredIssues);
+
+  document.getElementById('noiseHint').textContent = state.excludeNoise
+    ? `${fmtNum(s.scanner_noise_requests)} filtered out of metrics`
+    : `${fmtNum(s.scanner_noise_requests)} included in raw metrics`;
+
+  // Timeline
+  document.getElementById('granularityLabel').textContent = `${s.granularity || 'hourly'} buckets (UTC)`;
+  const rawErrLegend = document.getElementById('rawErrLegendItem');
+  if (rawErrLegend) {
+    rawErrLegend.style.display = state.excludeNoise ? 'none' : '';
+  }
+  safeRender('timeline', () => renderTimeline(data.timeline));
+
+  // Status bar & pills
+  safeRender('statusAndMethods', () => {
+    const total = Math.max(Number(s.total_requests || 0), 1);
+    document.getElementById('statusBar').innerHTML = `
+      <div class="status-seg s2xx" style="width:${(Number(s.status_2xx || 0) / total) * 100}%" title="2xx: ${fmtNum(s.status_2xx)}"></div>
+      <div class="status-seg s3xx" style="width:${(Number(s.status_3xx || 0) / total) * 100}%" title="3xx: ${fmtNum(s.status_3xx)}"></div>
+      <div class="status-seg s4xx" style="width:${(Number(s.status_4xx || 0) / total) * 100}%" title="4xx: ${fmtNum(s.status_4xx)}"></div>
+      <div class="status-seg s5xx" style="width:${(Number(s.status_5xx || 0) / total) * 100}%" title="5xx: ${fmtNum(s.status_5xx)}"></div>
+    `;
+    const codes = Array.isArray(data.status_codes) ? data.status_codes : [];
+    document.getElementById('statusPills').innerHTML = codes.length
+      ? codes.map(sc =>
+          `<span class="pill"><span class="dot" style="background:${statusColor(sc.code)}"></span>${sc.code}: ${fmtNum(sc.count)}</span>`
+        ).join('')
+      : '<span class="hint">No status data</span>';
+
+    const methods = Array.isArray(data.methods) ? data.methods : [];
+    document.getElementById('methodPills').innerHTML = methods.length
+      ? methods.map(m => `<span class="pill" title="${esc(methodTooltip(m.method))}">${esc(m.method)}: ${fmtNum(m.count)}</span>`).join('')
+      : '<span class="hint">No methods</span>';
+  });
+
+  // Tables (section-isolated so a missing/unexpected field in one card never aborts other tabs)
+  safeRender('actionableTable', () => renderActionableTable('actionableTable', data.actionable_issues, resolvedIssues, ignoredIssues, hasGroundTruth));
+  safeRender('scannerNoiseTable', () => renderPathTable('scannerNoiseTable', data.top_scanner_noise, false));
+  safeRender('downloads', () => renderDownloads(data.content_audit));
+  safeRender('contentAudit', () => renderContentAudit(data.content_audit));
+  safeRender('systemAudit', () => renderSystemAudit(data.httpd_audit, data.error_logs));
+  safeRender('topPathsTable', () => renderPathTable('topPathsTable', data.top_paths, true));
+  safeRender('topIpsTable', () => renderTopIpsTable('topIpsTable', data.top_ips));
+  safeRender('topReferersTable', () => renderKeyTable('topReferersTable', data.top_referers, false, false));
+  safeRender('topUasTable', () => renderKeyTable('topUasTable', data.top_user_agents, true, false));
+  safeRender('topVhostsTable', () => {
+    const vhostsCard = document.getElementById('vhostsCard');
+    if (data.top_vhosts && data.top_vhosts.length > 0) {
+      vhostsCard.style.display = '';
+      renderKeyTable('topVhostsTable', data.top_vhosts, false, true);
+    } else {
+      vhostsCard.style.display = 'none';
+    }
+  });
+  safeRender('geoip', () => renderGeoIpSections(data.geoip, s));
+  safeRender('sourceFiles', () => renderSourceFiles(data.source_files));
+  safeRender('analytics', () => renderAnalytics(data.analytics, data.geoip));
+  safeRender('tabBadges', () => updateTabBadges(data, openActionable, hasGroundTruth));
+}
+
+function fmtDuration(secs) {
+  secs = Math.max(0, Math.round(Number(secs || 0)));
+  if (secs < 60) return secs + 's';
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  if (mins < 60) return `${mins}m ${String(rem).padStart(2, '0')}s`;
+  const hrs = Math.floor(mins / 60);
+  return `${hrs}h ${mins % 60}m`;
+}
+
+function renderDeltaPill(delta, prevVal, windowLabel) {
+  if (delta === null || delta === undefined || !windowLabel) return '';
+  const num = Number(delta);
+  if (!Number.isFinite(num)) return '';
+  const cls = num > 0 ? 'delta-up' : (num < 0 ? 'delta-down' : 'delta-flat');
+  const sign = num > 0 ? '+' : '';
+  const prevStr = typeof prevVal === 'string' ? prevVal : fmtNum(prevVal);
+  const title = `${sign}${fmtFixed(num, 1)}% ${windowLabel} (prior: ${prevStr})`;
+  return `<span class="delta-pill ${cls}" title="${esc(title)}">${sign}${fmtFixed(num, 1)}%</span>`;
+}
+
+function channelColor(ch) {
+  switch (ch) {
+    case 'Organic Search': return 'var(--green)';
+    case 'AI Assistants': return 'var(--purple)';
+    case 'Developer & Tech': return 'var(--cyan)';
+    case 'Social': return 'var(--amber)';
+    case 'Sister Site': return 'var(--accent)';
+    case 'Campaign / Tagged': return '#f472b6';
+    case 'External Referral': return '#38bdf8';
+    default: return 'var(--muted)';
+  }
+}
+
+function channelBadge(ch) {
+  switch (ch) {
+    case 'Organic Search': return '<span class="badge badge-ok" style="margin-left:0">Search</span>';
+    case 'AI Assistants': return '<span class="badge badge-bot" style="margin-left:0">AI</span>';
+    case 'Developer & Tech': return '<span class="badge badge-info" style="margin-left:0">Dev / Tech</span>';
+    case 'Social': return '<span class="badge badge-warn" style="margin-left:0">Social</span>';
+    case 'Sister Site': return '<span class="badge badge-info" style="margin-left:0">Sister Site</span>';
+    case 'Campaign / Tagged': return '<span class="badge badge-bot" style="margin-left:0">Campaign</span>';
+    default: return '<span class="badge badge-muted" style="margin-left:0">Referral</span>';
+  }
+}
+
+function renderTechShareTable(elId, rows) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  if (!Array.isArray(rows) || rows.length === 0) {
+    el.innerHTML = '<div class="empty">No human sessions</div>';
+    return;
+  }
+  const maxSess = Math.max(...rows.map(r => r.sessions), 1);
+  el.innerHTML = `
+    <div class="table-scroll"><table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th class="num">Sessions</th>
+          <th class="num">Share</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rows.map(r => `
+          <tr>
+            <td class="key-cell" title="${esc(r.name)}">
+              <div class="bar-bg">${esc(r.name)}
+                <div class="bar-fill" style="width:${(r.sessions / maxSess) * 100}%"></div>
+              </div>
+            </td>
+            <td class="num">${fmtNum(r.sessions)}</td>
+            <td class="num">${fmtFixed(r.share_pct, 1)}%</td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table></div>
+  `;
+}
+
+function renderAnalytics(an, geo) {
+  const kpiWrap = document.getElementById('analyticsKpis');
+  if (!an || !kpiWrap) return;
+
+  const pc = an.period_comparison || null;
+  const winLbl = pc ? pc.window_label : '';
+
+  kpiWrap.innerHTML = `
+    <div class="card">
+      <div class="kpi-label">Human Visitors</div>
+      <div class="kpi-val-row">
+        <div class="kpi-value">${fmtNum(an.human_visitors)}</div>
+        ${pc ? renderDeltaPill(pc.visitors_delta_pct, pc.prev_visitors, winLbl) : ''}
+      </div>
+      <div class="kpi-sub">${fmtNum(an.returning_visitors)} multi-session returning</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Sessions (30m)</div>
+      <div class="kpi-val-row">
+        <div class="kpi-value">${fmtNum(an.human_sessions)}</div>
+        ${pc ? renderDeltaPill(pc.sessions_delta_pct, pc.prev_sessions, winLbl) : ''}
+      </div>
+      <div class="kpi-sub">${fmtNum(an.engaged_sessions)} engaged visits</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Human Pageviews</div>
+      <div class="kpi-val-row">
+        <div class="kpi-value">${fmtNum(an.human_pageviews)}</div>
+        ${pc ? renderDeltaPill(pc.pageviews_delta_pct, pc.prev_pageviews, winLbl) : ''}
+      </div>
+      <div class="kpi-sub">${fmtFixed(an.pages_per_session, 1)} pages / session</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Bounce Rate</div>
+      <div class="kpi-val-row">
+        <div class="kpi-value">${fmtFixed(an.bounce_rate_pct, 1)}%</div>
+      </div>
+      <div class="kpi-sub">Single-page visits without download</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Engaged Duration</div>
+      <div class="kpi-val-row">
+        <div class="kpi-value">${fmtDuration(an.avg_engaged_duration_secs)}</div>
+      </div>
+      <div class="kpi-sub">All-session avg ${fmtDuration(an.avg_session_duration_secs)}</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Download Conversion</div>
+      <div class="kpi-val-row">
+        <div class="kpi-value">${fmtFixed(an.conversion_rate_pct, 1)}%</div>
+        ${pc ? renderDeltaPill(
+          pc.conversion_rate_delta_pct !== undefined ? pc.conversion_rate_delta_pct : pc.downloads_delta_pct,
+          pc.prev_conversion_rate_pct !== undefined ? fmtFixed(pc.prev_conversion_rate_pct, 1) + '%' : pc.prev_downloads,
+          winLbl
+        ) : ''}
+      </div>
+      <div class="kpi-sub">${fmtNum(an.converting_sessions)} sessions · ${fmtNum(an.completed_human_downloads)} downloads</div>
+    </div>
+  `;
+
+  // Acquisition Channels
+  const channels = Array.isArray(an.channels) ? an.channels : [];
+  const chEl = document.getElementById('channelsTable');
+  document.getElementById('channelsHint').textContent = pc
+    ? `Cookie-free session entry (${pc.window_label}${pc.partial_prior_window ? ', partial prior history' : ''})`
+    : 'Cookie-free session entry attribution';
+  if (channels.length === 0) {
+    chEl.innerHTML = '<div class="empty">No human sessions in selected window.</div>';
+  } else {
+    const maxCh = Math.max(...channels.map(c => c.sessions), 1);
+    chEl.innerHTML = `
+      <div class="table-scroll"><table>
+        <thead>
+          <tr>
+            <th>Channel</th>
+            <th class="num">Sessions</th>
+            <th class="num">Share</th>
+            <th class="num">Bounce</th>
+            <th class="num">Downloads</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${channels.map(c => `
+            <tr>
+              <td class="key-cell">
+                <div class="bar-bg">
+                  <span class="dot" style="background:${channelColor(c.channel)};margin-right:6px;vertical-align:middle"></span>${esc(c.channel)}
+                  <div class="bar-fill" style="width:${(c.sessions / maxCh) * 100}%;background:${channelColor(c.channel)}"></div>
+                </div>
+              </td>
+              <td class="num">${fmtNum(c.sessions)}</td>
+              <td class="num">${fmtFixed(c.share_pct, 1)}%</td>
+              <td class="num">${fmtFixed(c.bounce_rate_pct, 1)}%</td>
+              <td class="num">${fmtNum(c.conversions)}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table></div>
+    `;
+  }
+
+  // External Referrers + Campaign Tags
+  const extRefs = Array.isArray(an.external_referers) ? an.external_referers : [];
+  const camps = Array.isArray(an.campaigns) ? an.campaigns : [];
+  const extEl = document.getElementById('externalReferersBody');
+  let extHtml = '';
+  if (extRefs.length === 0 && camps.length === 0) {
+    extHtml = '<div class="empty">No external referrer domains or campaign tags in selected window.</div>';
+  } else {
+    if (extRefs.length > 0) {
+      const maxRef = Math.max(...extRefs.map(r => r.sessions), 1);
+      extHtml += `
+        <div class="table-scroll"><table>
+          <thead>
+            <tr>
+              <th>Referrer Domain</th>
+              <th>Type</th>
+              <th class="num">Sessions</th>
+              <th class="num">Pages</th>
+              <th class="num">Downloads</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${extRefs.slice(0, 12).map(r => `
+              <tr>
+                <td class="key-cell" title="${esc(r.domain)}">
+                  <div class="bar-bg">${esc(r.domain)}
+                    <div class="bar-fill" style="width:${(r.sessions / maxRef) * 100}%"></div>
+                  </div>
+                </td>
+                <td>${channelBadge(r.channel)}</td>
+                <td class="num">${fmtNum(r.sessions)}</td>
+                <td class="num">${fmtNum(r.pageviews)}</td>
+                <td class="num">${fmtNum(r.conversions)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table></div>
+        ${extRefs.length > 12 ? `<div class="sub-note" style="color:var(--muted);margin-top:6px">Showing top 12 of ${fmtNum(extRefs.length)} external referrer domains</div>` : ''}
+      `;
+    } else {
+      extHtml += '<div class="empty" style="padding:12px 8px">No external HTTP Referer headers recorded.</div>';
+    }
+
+    if (camps.length > 0) {
+      extHtml += `
+        <div class="sub-heading">Campaign &amp; Referral Tags (?utm_* / ?ref=)</div>
+        <div class="table-scroll"><table>
+          <thead>
+            <tr>
+              <th>Campaign Tag</th>
+              <th class="num">Sessions</th>
+              <th class="num">Pages</th>
+              <th class="num">Downloads</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${camps.slice(0, 8).map(c => `
+              <tr>
+                <td class="key-cell" title="${esc(c.campaign)}">${esc(c.campaign)}</td>
+                <td class="num">${fmtNum(c.sessions)}</td>
+                <td class="num">${fmtNum(c.pageviews)}</td>
+                <td class="num">${fmtNum(c.conversions)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table></div>
+        ${camps.length > 8 ? `<div class="sub-note" style="color:var(--muted);margin-top:6px">Showing top 8 of ${fmtNum(camps.length)} campaign tags</div>` : ''}
+      `;
+    }
+  }
+  extEl.innerHTML = extHtml;
+
+  // Top Pages & Entry / Exit Funnel
+  const pages = Array.isArray(an.top_pages) ? an.top_pages : [];
+  const pagesEl = document.getElementById('analyticsPagesTable');
+  if (pages.length === 0) {
+    pagesEl.innerHTML = '<div class="empty">No human HTML pageviews detected in selected window.</div>';
+  } else {
+    const maxPv = Math.max(...pages.map(p => p.pageviews), 1);
+    pagesEl.innerHTML = `
+      <div class="table-scroll"><table>
+        <thead>
+          <tr>
+            <th>Page Route</th>
+            <th class="num">Pageviews</th>
+            <th class="num">Visitors</th>
+            <th class="num">Entries</th>
+            <th class="num">Exits</th>
+            <th class="num">Entry Bounce</th>
+            <th class="num">Download Assists</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${pages.map(p => `
+            <tr>
+              <td class="key-cell" title="${esc(p.page)}">
+                <div class="bar-bg">${esc(p.page)}
+                  <div class="bar-fill" style="width:${(p.pageviews / maxPv) * 100}%"></div>
+                </div>
+              </td>
+              <td class="num"><strong>${fmtNum(p.pageviews)}</strong></td>
+              <td class="num">${fmtNum(p.unique_visitors)}</td>
+              <td class="num">${fmtNum(p.entries)}</td>
+              <td class="num">${fmtNum(p.exits)}</td>
+              <td class="num">${p.entries > 0 ? fmtFixed(p.bounce_rate_pct, 1) + '%' : '—'}</td>
+              <td class="num">${fmtNum(p.conversions)}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table></div>
+    `;
+  }
+
+  // Visitor Geography (human sessions & conversions by country)
+  const vCountries = Array.isArray(an.visitor_countries) ? an.visitor_countries : [];
+  const vcEl = document.getElementById('visitorCountriesTable');
+  if (vcEl) {
+    const hasCountryDb = Boolean(geo && geo.has_country_db);
+    if (!hasCountryDb && vCountries.length === 0) {
+      vcEl.innerHTML = `
+        <div class="geo-setup-note">
+          <span>Install free DB-IP Lite or GeoLite2 <code>.mmdb</code> databases via <code>sudo /usr/share/doc/webstats/update-geoip.sh</code> (into <code>/var/lib/GeoIP</code>) to view human sessions, unique visitors, and software downloads by country.</span>
+        </div>`;
+    } else if (vCountries.length === 0) {
+      vcEl.innerHTML = '<div class="empty">No human sessions with country data in selected window.</div>';
+    } else {
+      const maxSess = Math.max(...vCountries.map(c => c.sessions), 1);
+      vcEl.innerHTML = `
+        <div class="table-scroll"><table>
+          <thead>
+            <tr>
+              <th>Country</th>
+              <th class="num">Sessions</th>
+              <th class="num">Share</th>
+              <th class="num">Visitors</th>
+              <th class="num">Pageviews</th>
+              <th class="num">Downloads</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${vCountries.map(c => `
+              <tr>
+                <td class="key-cell" title="${esc(c.country_name)} (${esc(c.country_code)})">
+                  <div class="bar-bg">
+                    <span class="cc-tag">${esc(c.country_code)}</span>${esc(c.country_name)}
+                    <div class="bar-fill" style="width:${(c.sessions / maxSess) * 100}%"></div>
+                  </div>
+                </td>
+                <td class="num"><strong>${fmtNum(c.sessions)}</strong></td>
+                <td class="num">${fmtFixed(c.share_pct, 1)}%</td>
+                <td class="num">${fmtNum(c.visitors)}</td>
+                <td class="num">${fmtNum(c.pageviews)}</td>
+                <td class="num">${fmtNum(c.downloads !== undefined ? c.downloads : c.conversions)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table></div>
+      `;
+    }
+  }
+
+  // Devices, OS, Browsers
+  renderTechShareTable('devicesTable', an.devices);
+  renderTechShareTable('osTable', an.operating_systems);
+  renderTechShareTable('browsersTable', an.browsers);
+
+  // 7x24 Activity Heatmap
+  const hm = an.heatmap;
+  const hmEl = document.getElementById('heatmapBody');
+  if (!hm || !Array.isArray(hm.grid)) {
+    hmEl.innerHTML = '<div class="empty">No activity data</div>';
+  } else {
+    const peakPart = hm.peak_label ? ` · Peak: ${hm.peak_label}` : '';
+    document.getElementById('heatmapHint').textContent = `${hm.timezone}${peakPart}`;
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const maxCell = Math.max(hm.max_cell || 0, 1);
+
+    let gHtml = '<div class="heatmap-wrap"><div class="heatmap-grid"><div></div>';
+    for (let h = 0; h < 24; h++) {
+      gHtml += `<div class="hm-hour">${h % 3 === 0 ? String(h).padStart(2, '0') : ''}</div>`;
+    }
+    days.forEach((dayName, dIdx) => {
+      gHtml += `<div class="hm-day">${dayName}</div>`;
+      const row = Array.isArray(hm.grid[dIdx]) ? hm.grid[dIdx] : [];
+      for (let h = 0; h < 24; h++) {
+        const val = Number(row[h] || 0);
+        const ratio = val > 0 ? (val / maxCell) : 0;
+        const bg = val === 0
+          ? 'var(--panel-alt)'
+          : `rgba(56, 189, 248, ${(0.18 + ratio * 0.80).toFixed(2)})`;
+        const hStr = String(h).padStart(2, '0') + ':00';
+        gHtml += `<div class="hm-cell" style="background:${bg}" title="${dayName} ${hStr} (${esc(hm.timezone)}): ${fmtNum(val)} ${esc(hm.metric)}"></div>`;
+      }
+    });
+    gHtml += `</div></div>
+      <div class="hm-legend">
+        <span>0</span>
+        <span class="hm-swatch" style="background:var(--panel-alt)"></span>
+        <span class="hm-swatch" style="background:rgba(56, 189, 248, 0.25)"></span>
+        <span class="hm-swatch" style="background:rgba(56, 189, 248, 0.55)"></span>
+        <span class="hm-swatch" style="background:rgba(56, 189, 248, 0.95)"></span>
+        <span>${fmtNum(hm.max_cell || 0)} ${esc(hm.metric)}</span>
+      </div>`;
+    hmEl.innerHTML = gHtml;
+  }
+
+  // Crawler & AI Bot Intelligence
+  const cr = an.crawlers;
+  const crEl = document.getElementById('crawlersBody');
+  if (!cr || (cr.total_bot_hits === 0 && cr.robots_txt_hits === 0 && cr.llms_txt_hits === 0)) {
+    document.getElementById('crawlersHint').textContent = 'Search indexers, AI/LLM bots & llms.txt';
+    crEl.innerHTML = '<div class="empty">No crawler or AI bot traffic in selected window.</div>';
+  } else {
+    document.getElementById('crawlersHint').textContent =
+      `${fmtNum(cr.total_bot_hits)} crawler hits (always shown even when Exclude bots is checked)`;
+    let cHtml = `
+      <div class="mini-stats">
+        <div class="mini-stat">
+          <div class="label">Crawler Requests</div>
+          <div class="val">${fmtNum(cr.total_bot_hits)}</div>
+        </div>
+        <div class="mini-stat">
+          <div class="label">/robots.txt</div>
+          <div class="val">${fmtNum(cr.robots_txt_hits)}</div>
+        </div>
+        <div class="mini-stat">
+          <div class="label">/llms.txt Discovery</div>
+          <div class="val">${fmtNum(cr.llms_txt_hits)} ${cr.llms_txt_hits > 0 ? '<span class="badge badge-bot">AI Read</span>' : ''}</div>
+        </div>
+      </div>
+    `;
+    const cats = Array.isArray(cr.categories) ? cr.categories : [];
+    if (cats.length > 0) {
+      cHtml += `<div class="pill-list" style="margin-top:0;margin-bottom:12px">
+        ${cats.map(cat => {
+          const dotCol = cat.category === 'AI & LLM Crawlers'
+            ? 'var(--purple)'
+            : (cat.category === 'Search Engines' ? 'var(--green)' : 'var(--cyan)');
+          return `<span class="pill" title="${fmtNum(cat.unique_ips)} distinct crawler IPs"><span class="dot" style="background:${dotCol}"></span>${esc(cat.category)}: ${fmtNum(cat.hits)} (${fmtFixed(cat.share_pct, 0)}%)</span>`;
+        }).join('')}
+      </div>`;
+    }
+    const fams = Array.isArray(cr.top_crawlers) ? cr.top_crawlers : [];
+    if (fams.length > 0) {
+      const maxFam = Math.max(...fams.map(f => f.hits), 1);
+      cHtml += `
+        <div class="table-scroll"><table>
+          <thead>
+            <tr>
+              <th>Crawler Family</th>
+              <th>Category</th>
+              <th class="num">Hits</th>
+              <th class="num">IPs</th>
+              <th class="num">Bytes</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${fams.slice(0, 10).map(f => {
+              const badgeCls = f.category === 'AI & LLM Crawlers'
+                ? 'badge-bot'
+                : (f.category === 'Search Engines' ? 'badge-ok' : 'badge-muted');
+              return `
+                <tr>
+                  <td class="key-cell" title="${esc(f.family)}">
+                    <div class="bar-bg">${esc(f.family)}
+                      <div class="bar-fill" style="width:${(f.hits / maxFam) * 100}%"></div>
+                    </div>
+                  </td>
+                  <td><span class="badge ${badgeCls}" style="margin-left:0">${esc(f.category)}</span></td>
+                  <td class="num">${fmtNum(f.hits)}</td>
+                  <td class="num">${fmtNum(f.unique_ips)}</td>
+                  <td class="num">${fmtBytes(f.bytes)}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table></div>
+        ${fams.length > 10 ? `<div class="sub-note" style="color:var(--muted);margin-top:6px">Showing top 10 of ${fmtNum(fams.length)} crawler families</div>` : ''}
+      `;
+    }
+    crEl.innerHTML = cHtml;
+  }
+}
+
+let lastTimelineBuckets = [];
+let lastTimelineWidth = 0;
+
+function renderTimeline(buckets) {
+  lastTimelineBuckets = Array.isArray(buckets) ? buckets : [];
+  const svg = document.getElementById('timelineSvg');
+  const tip = document.getElementById('timelineTooltip');
+  const wrap = document.getElementById('timelineWrap');
+
+  const W = Math.max(320, Math.round(wrap.clientWidth || 800));
+  const H = 220;
+  lastTimelineWidth = W;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+
+  if (lastTimelineBuckets.length === 0) {
+    tip.style.display = 'none';
+    svg.innerHTML = `<text x="${W / 2}" y="110" fill="#8b98bd" text-anchor="middle" font-size="14">No timeline data</text>`;
+    return;
+  }
+
+  const padL = 44, padR = 12, padT = 14, padB = 28;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const maxReq = Math.max(...lastTimelineBuckets.map(b => b.requests), 1);
+
+  let html = '';
+  // Horizontal grid lines
+  for (let i = 0; i <= 4; i++) {
+    const y = padT + (plotH * i) / 4;
+    const val = Math.round(maxReq * (1 - i / 4));
+    html += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#243055" stroke-dasharray="3,3" stroke-width="1"/>`;
+    html += `<text x="${padL - 6}" y="${y + 4}" fill="#8b98bd" font-size="10" text-anchor="end">${val}</text>`;
+  }
+
+  const slotW = plotW / lastTimelineBuckets.length;
+  const barW = Math.max(3, Math.min(36, slotW * 0.72));
+
+  lastTimelineBuckets.forEach((b, idx) => {
+    const colX = padL + idx * slotW;
+    const x = colX + (slotW - barW) / 2;
+    const h = (b.requests / maxReq) * plotH;
+    const y = padT + plotH - h;
+    const errTotal = b.errors_4xx + b.errors_5xx;
+    const errH = (errTotal / maxReq) * plotH;
+    const errY = padT + plotH - errH;
+    const actH = ((b.actionable_errors || 0) / maxReq) * plotH;
+    const actY = padT + plotH - actH;
+
+    if (b.requests > 0) {
+      html += `<rect x="${x}" y="${y}" width="${barW}" height="${Math.max(h, 1.5)}" rx="2" fill="#60a5fa" opacity="0.85" pointer-events="none"/>`;
+    } else {
+      html += `<rect x="${x}" y="${padT + plotH - 1}" width="${barW}" height="1" fill="#243055" pointer-events="none"/>`;
+    }
+    if (!state.excludeNoise && errH > 0) {
+      html += `<rect x="${x}" y="${errY}" width="${barW}" height="${Math.max(errH, 1.5)}" rx="2" fill="#fbbf24" opacity="0.4" pointer-events="none"/>`;
+    }
+    if (actH > 0) {
+      html += `<rect x="${x}" y="${actY}" width="${barW}" height="${Math.max(actH, 1.5)}" rx="2" fill="#f87171" opacity="0.95" pointer-events="none"/>`;
+    }
+    // Full-column transparent hit area so even 0-request or 1px buckets hover/tap effortlessly
+    html += `<rect class="bucket-hit" data-idx="${idx}" x="${colX}" y="${padT}" width="${slotW}" height="${plotH}" fill="transparent" style="cursor:crosshair"/>`;
+  });
+
+  // X-axis labels scaled to available plot width without overlapping the final date
+  const maxLabels = Math.max(3, Math.min(8, Math.floor(plotW / 105)));
+  const step = Math.max(1, Math.ceil(lastTimelineBuckets.length / maxLabels));
+  const lastIdx = lastTimelineBuckets.length - 1;
+  const lastCx = padL + lastIdx * slotW + slotW / 2;
+  const clampLastEnd = lastIdx > 0 && (lastCx + 32 > W - 4);
+  const lastLabelLeft = clampLastEnd ? (W - padR - 64) : (lastCx - 32);
+  lastTimelineBuckets.forEach((b, idx) => {
+    const isLast = idx === lastIdx;
+    if (idx % step !== 0 && !isLast) return;
+    const cx = padL + idx * slotW + slotW / 2;
+    if (!isLast && idx > 0 && cx + 36 > lastLabelLeft) return;
+    const anchor = (isLast && clampLastEnd) ? 'end' : 'middle';
+    const lx = (isLast && clampLastEnd) ? (W - padR) : Math.max(34, cx);
+    const shortLabel = b.label.length > 10 ? b.label.slice(5) : b.label;
+    html += `<text x="${lx}" y="${H - 8}" fill="#8b98bd" font-size="10" text-anchor="${anchor}">${esc(shortLabel)}</text>`;
+  });
+
+  const firstLbl = lastTimelineBuckets[0]?.label || '';
+  const lastLbl = lastTimelineBuckets[lastIdx]?.label || '';
+  svg.setAttribute('aria-label', `HTTP traffic timeline (${lastTimelineBuckets.length} UTC buckets from ${firstLbl} to ${lastLbl}, peak ${fmtNum(maxReq)} requests)`);
+  svg.innerHTML = html;
+
+  const showBucketTip = (ev) => {
+    const elTarget = document.elementFromPoint && ev.clientX !== undefined
+      ? (document.elementFromPoint(ev.clientX, ev.clientY) || ev.target)
+      : ev.target;
+    const idx = elTarget && elTarget.getAttribute && elTarget.getAttribute('data-idx');
+    if (idx === null || idx === undefined) {
+      tip.style.display = 'none';
+      return;
+    }
+    const b = lastTimelineBuckets[Number(idx)];
+    if (!b) return;
+    const rect = wrap.getBoundingClientRect();
+    tip.innerHTML = `
+      <div><strong>${esc(b.label)} UTC</strong></div>
+      <div>Requests: ${fmtNum(b.requests)}</div>
+      <div>Unique IPs: ${fmtNum(b.unique_visitors)}</div>
+      <div>Bandwidth: ${fmtBytes(b.bytes)}</div>
+      <div>Actionable errors: ${fmtNum(b.actionable_errors)}</div>
+      ${state.excludeNoise ? '' : `<div>Raw errors: ${fmtNum(b.errors_4xx)} (4xx) · ${fmtNum(b.errors_5xx)} (5xx)</div>`}
+    `;
+    tip.style.display = 'block';
+    const left = Math.min(ev.clientX - rect.left + 12, rect.width - tip.offsetWidth - 8);
+    tip.style.left = Math.max(8, left) + 'px';
+    tip.style.top = Math.max(8, ev.clientY - rect.top - 10) + 'px';
+  };
+  svg.onpointermove = showBucketTip;
+  svg.onpointerdown = showBucketTip;
+  svg.onpointerleave = () => { tip.style.display = 'none'; };
+}
+
+function issueCategoryBadge(category) {
+  switch (category) {
+    case 'server_5xx':
+      return '<span class="badge badge-err" style="margin-left:0">Server 5xx</span>';
+    case 'broken_link':
+      return '<span class="badge badge-warn" style="margin-left:0">Broken asset/link</span>';
+    case 'inbound_link':
+      return '<span class="badge badge-info" style="margin-left:0">Inbound link</span>';
+    case 'metadata':
+      return '<span class="badge badge-bot" style="margin-left:0">Metadata</span>';
+    default:
+      return `<span class="badge badge-muted" style="margin-left:0">${esc(category)}</span>`;
+  }
+}
+
+function issueResolutionBadge(r, hasGroundTruth) {
+  if (r.resolution_status === 'resolved_on_disk') {
+    return `<span class="badge badge-ok" style="margin-left:0" title="${esc(r.resolution_detail || 'Present on disk')}">On Disk</span>`;
+  }
+  if (r.resolution_status === 'handled_by_rule') {
+    return `<span class="badge badge-info" style="margin-left:0" title="${esc(r.resolution_detail || 'Handled by Apache rule')}">Rule Active</span>`;
+  }
+  if (r.resolution_status === 'recovered') {
+    return `<span class="badge badge-ok" style="margin-left:0" title="${esc(r.resolution_detail || 'Endpoint recovered with 2xx responses')}">Recovered</span>`;
+  }
+  if (hasGroundTruth) {
+    return '<span class="badge badge-err" style="margin-left:0">Open</span>';
+  }
+  return '';
+}
+
+function renderActionableTable(elId, rows, resolvedRows, ignoredRows, hasGroundTruth) {
+  const el = document.getElementById(elId);
+  const activeRows = Array.isArray(rows) ? rows : [];
+  const resolvedList = Array.isArray(resolvedRows) ? resolvedRows : [];
+  const ignoredList = Array.isArray(ignoredRows) ? ignoredRows : [];
+
+  let html = '';
+  if (activeRows.length === 0) {
+    const notes = [];
+    if (resolvedList.length > 0) {
+      notes.push(`${fmtNum(resolvedList.length)} historical issue${resolvedList.length === 1 ? '' : 's'} already resolved`);
+    }
+    if (ignoredList.length > 0) {
+      notes.push(`${fmtNum(ignoredList.length)} marked Won't Fix`);
+    }
+    html += notes.length > 0
+      ? `<div class="empty" style="padding:16px 8px">No open actionable site issues (${notes.join(' · ')}).</div>`
+      : '<div class="empty">No actionable site issues detected in this window.</div>';
+  } else {
+    const maxHits = Math.max(...activeRows.map(r => r.hits), 1);
+    html += `
+      <div class="table-scroll"><table>
+        <thead>
+          <tr>
+            <th>Path &amp; Source</th>
+            <th>Category</th>
+            ${hasGroundTruth ? '<th>State</th>' : ''}
+            <th class="num">Code</th>
+            <th class="num">Hits</th>
+            <th class="num">IPs</th>
+            <th class="num"></th>
+          </tr>
+        </thead>
+        <tbody>
+          ${activeRows.map(r => {
+            const srcHtml = r.top_source
+              ? `<span class="sub-src">from ${esc(r.top_source)}</span>`
+              : '';
+            const detailHtml = r.suggestion
+              ? `<div class="sub-note hint-warn">${esc(r.suggestion)}</div>`
+              : '';
+            const sampleIps = Array.isArray(r.sample_ips) ? r.sample_ips : [];
+            const ipCellHtml = sampleIps.length === 1 && Number(r.unique_visitors) === 1
+              ? `<button type="button" class="ip-link-btn" data-inspect-ip="${esc(sampleIps[0])}" title="Inspect ${esc(sampleIps[0])}">${esc(sampleIps[0])}</button>`
+              : (sampleIps.length > 0
+                  ? `<button type="button" class="ip-link-btn" data-inspect-ip="${esc(sampleIps[0])}" title="Inspect sample IP ${esc(sampleIps[0])}${sampleIps.length > 1 ? ' (and ' + (r.unique_visitors - 1) + ' more)' : ''}">${fmtNum(r.unique_visitors)}</button>`
+                  : fmtNum(r.unique_visitors));
+            const title = [r.path, r.top_source ? `(from ${r.top_source})` : '', r.suggestion || '']
+              .filter(Boolean).join(' ');
+            return `
+              <tr>
+                <td class="key-cell" title="${esc(title)}">
+                  <div class="bar-bg">${esc(r.path)}${srcHtml}${detailHtml}
+                    <div class="bar-fill" style="width:${(r.hits / maxHits) * 100}%"></div>
+                  </div>
+                </td>
+                <td>${issueCategoryBadge(r.category)}</td>
+                ${hasGroundTruth ? `<td>${issueResolutionBadge(r, hasGroundTruth)}</td>` : ''}
+                <td class="num">${r.primary_status}</td>
+                <td class="num">${fmtNum(r.hits)}</td>
+                <td class="num">${ipCellHtml}</td>
+                <td class="num">
+                  <button type="button" class="btn-mini" data-ignore-action="ignore" data-ignore-path="${esc(r.path)}" aria-label="Mark ${esc(r.path)} as Won't Fix" title="Mark ${esc(r.path)} as Won't Fix and exclude from error metrics">Won't Fix</button>
+                </td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table></div>`;
+  }
+
+  if (state.showResolved && resolvedList.length > 0) {
+    html += `
+      <div class="ignored-drawer">
+        <div class="sub-heading" style="margin-top:0">Resolved in DocumentRoot / httpd Rules — Excluded from Error Metrics (${fmtNum(resolvedList.length)})</div>
+        <div class="table-scroll"><table>
+          <thead>
+            <tr>
+              <th>Path &amp; Resolution</th>
+              <th>Category</th>
+              <th>State</th>
+              <th class="num">Code</th>
+              <th class="num">Hits</th>
+              <th class="num">IPs</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${resolvedList.map(r => {
+              const srcHtml = r.top_source
+                ? `<span class="sub-src">from ${esc(r.top_source)}</span>`
+                : '';
+              const detailHtml = r.resolution_detail && r.resolution_status !== 'resolved_on_disk'
+                ? `<div class="sub-note resolved">${esc(r.resolution_detail)}</div>`
+                : '';
+              const title = [r.path, r.top_source ? `(from ${r.top_source})` : '', r.resolution_detail || '']
+                .filter(Boolean).join(' ');
+              return `
+                <tr class="row-resolved">
+                  <td class="key-cell" title="${esc(title)}">${esc(r.path)}${srcHtml}${detailHtml}</td>
+                  <td>${issueCategoryBadge(r.category)}</td>
+                  <td>${issueResolutionBadge(r, true)}</td>
+                  <td class="num">${r.primary_status}</td>
+                  <td class="num">${fmtNum(r.hits)}</td>
+                  <td class="num">${fmtNum(r.unique_visitors)}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table></div>
+      </div>
+    `;
+  }
+
+  if (state.showIgnored && ignoredList.length > 0) {
+    html += `
+      <div class="ignored-drawer">
+        <div class="sub-heading" style="margin-top:0">Won't Fix — Excluded from Error Metrics (${fmtNum(ignoredList.length)})</div>
+        <div class="table-scroll"><table>
+          <thead>
+            <tr>
+              <th>Ignored Path</th>
+              <th>Category</th>
+              <th class="num">Hits</th>
+              <th class="num">IPs</th>
+              <th class="num">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${ignoredList.map(r => {
+              const actionCell = r.ignore_source === 'config'
+                ? '<span class="badge badge-muted" style="margin-left:0" title="Configured via ignore_paths in /etc/webstats/config, env, or CLI">Config</span>'
+                : `<button type="button" class="btn-mini btn-restore" data-ignore-action="restore" data-ignore-path="${esc(r.path)}" aria-label="Restore ${esc(r.path)} to actionable issues" title="Restore ${esc(r.path)} to actionable issues">Restore</button>`;
+              return `
+                <tr class="row-resolved">
+                  <td class="key-cell" title="${esc(r.path)}">${esc(r.path)}</td>
+                  <td>${r.category === 'wont_fix' ? '<span class="badge badge-muted" style="margin-left:0">Won\'t Fix</span>' : issueCategoryBadge(r.category)}</td>
+                  <td class="num">${fmtNum(r.hits)}</td>
+                  <td class="num">${fmtNum(r.unique_visitors)}</td>
+                  <td class="num">${actionCell}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table></div>
+      </div>
+    `;
+  }
+
+  preserveFocusInContainer(el, () => { el.innerHTML = html; });
+}
+
+function sha256Badge(status) {
+  switch (status) {
+    case 'verified':
+      return '<span class="badge badge-ok" style="margin-left:0">SHA-256 Verified</span>';
+    case 'mismatch':
+      return '<span class="badge badge-err" style="margin-left:0">Checksum Mismatch</span>';
+    case 'missing_on_disk':
+      return '<span class="badge badge-err" style="margin-left:0">Missing on Disk</span>';
+    case 'unlisted':
+      return '<span class="badge badge-warn" style="margin-left:0">Unlisted in SHA256SUMS</span>';
+    case 'skipped_large':
+      return '<span class="badge badge-muted" style="margin-left:0">Skipped (&gt;512 MB)</span>';
+    default:
+      return `<span class="badge badge-muted" style="margin-left:0">${esc(status)}</span>`;
+  }
+}
+
+function renderDownloads(ca) {
+  const card = document.getElementById('downloadsCard');
+  const el = document.getElementById('downloadsTable');
+  if (!ca || !Array.isArray(ca.downloads) || ca.downloads.length === 0) {
+    card.style.display = 'none';
+    return;
+  }
+  card.style.display = '';
+  const totalCompleted = ca.downloads.reduce((acc, d) => acc + (d.completed_downloads || 0), 0);
+  const totalHuman = ca.downloads.reduce((acc, d) => acc + (d.human_downloads || 0), 0);
+  document.getElementById('downloadsHint').textContent =
+    `${fmtNum(totalCompleted)} completed full downloads (${fmtNum(totalHuman)} human) · ≥95% archive bytes`;
+
+  el.innerHTML = `
+    <div class="table-scroll"><table>
+      <thead>
+        <tr>
+          <th>Release Artifact</th>
+          <th>Integrity</th>
+          <th class="num">Disk Size</th>
+          <th class="num">Completed</th>
+          <th class="num">Human</th>
+          <th class="num">Unique IPs</th>
+          <th class="num">Partial / HEAD</th>
+          <th class="num">Bandwidth</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${ca.downloads.map(d => {
+          const digest = d.actual_sha256 || d.expected_sha256 || '';
+          const shortHash = digest ? `${digest.slice(0, 12)}…${digest.slice(-8)}` : '';
+          return `
+            <tr>
+              <td class="key-cell" title="${esc(d.web_path)}${digest ? '\nSHA-256: ' + esc(digest) : ''}">
+                <div>${esc(d.file_name)}</div>
+                ${shortHash ? `<div class="sub-note" style="color:var(--muted);font-family:var(--mono)">sha256:${esc(shortHash)}</div>` : ''}
+              </td>
+              <td>${sha256Badge(d.sha256_status)}</td>
+              <td class="num">${d.size_bytes ? fmtBytes(d.size_bytes) : '-'}</td>
+              <td class="num"><strong>${fmtNum(d.completed_downloads)}</strong></td>
+              <td class="num">${fmtNum(d.human_downloads)}</td>
+              <td class="num">${fmtNum(d.unique_downloaders)}</td>
+              <td class="num">${fmtNum(d.partial_or_head_hits)}</td>
+              <td class="num">${fmtBytes(d.bytes_served)}</td>
+            </tr>
+          `;
+        }).join('')}
+      </tbody>
+    </table></div>`;
+}
+
+function severityBadge(sev) {
+  switch (sev) {
+    case 'ok': return '<span class="badge badge-ok" style="margin-left:0">OK</span>';
+    case 'info': return '<span class="badge badge-info" style="margin-left:0">Info</span>';
+    case 'warn': return '<span class="badge badge-warn" style="margin-left:0">Warn</span>';
+    case 'err': return '<span class="badge badge-err" style="margin-left:0">Alert</span>';
+    default: return `<span class="badge badge-muted" style="margin-left:0">${esc(sev)}</span>`;
+  }
+}
+
+function renderContentAudit(ca) {
+  const sec = document.getElementById('contentAuditSection');
+  const emptyCard = document.getElementById('contentTabEmpty');
+  if (!ca) {
+    sec.style.display = 'none';
+    if (emptyCard) emptyCard.style.display = '';
+    return;
+  }
+  if (emptyCard) emptyCard.style.display = 'none';
+  sec.style.display = '';
+  document.getElementById('contentAuditHint').textContent =
+    `${fmtNum(ca.total_files)} files (${fmtBytes(ca.total_bytes)}) · ${fmtNum(ca.html_pages)} HTML pages`;
+
+  const broken = Array.isArray(ca.broken_source_links) ? ca.broken_source_links : [];
+  const exposed = Array.isArray(ca.exposed_artifacts) ? ca.exposed_artifacts : [];
+  const unprotectedCount = exposed.filter(e => !e.protected_by_httpd).length;
+  const sm = ca.sitemap || { sitemap_files: [], total_urls: 0, missing_on_disk: [], unlisted_html_pages: [] };
+  const smDrift = (sm.missing_on_disk?.length || 0) + (sm.unlisted_html_pages?.length || 0);
+  const st = ca.security_txt;
+
+  let secTxtVal = '<span style="color:var(--muted)">Not present</span>';
+  if (st) {
+    if (st.status === 'ok') {
+      const daysLeft = st.expires_in_days !== null && st.expires_in_days !== undefined
+        ? ` (${st.expires_in_days}d left)`
+        : '';
+      secTxtVal = `<span style="color:var(--green)">Valid${daysLeft}</span>`;
+    } else if (st.status === 'expiring_soon') {
+      const daysLeft = st.expires_in_days !== null && st.expires_in_days !== undefined
+        ? ` in ${st.expires_in_days}d`
+        : ' soon';
+      secTxtVal = `<span style="color:var(--amber)">Expires${daysLeft}</span>`;
+    } else {
+      secTxtVal = `<span style="color:var(--red)">${esc(st.status)}</span>`;
+    }
+  }
+
+  let html = `
+    <div class="mini-stats">
+      <div class="mini-stat">
+        <div class="label">HTML / CSS Links</div>
+        <div class="val">${fmtNum(ca.checked_references)} checked ${
+          broken.length === 0
+            ? '<span class="badge badge-ok">0 broken</span>'
+            : `<span class="badge badge-err">${fmtNum(broken.length)} broken</span>`
+        }</div>
+      </div>
+      <div class="mini-stat">
+        <div class="label">Sitemap Sync</div>
+        <div class="val">${
+          sm.sitemap_files.length === 0
+            ? '<span style="color:var(--muted)">No sitemap.xml</span>'
+            : `${fmtNum(sm.total_urls)} URLs ${
+                smDrift === 0
+                  ? '<span class="badge badge-ok">Synced</span>'
+                  : `<span class="badge badge-warn">${fmtNum(smDrift)} drift</span>`
+              }`
+        }</div>
+      </div>
+      <div class="mini-stat">
+        <div class="label">security.txt</div>
+        <div class="val">${secTxtVal}</div>
+      </div>
+      <div class="mini-stat">
+        <div class="label">Dotfiles / Repo</div>
+        <div class="val">${
+          unprotectedCount > 0
+            ? `<span style="color:var(--red)">${fmtNum(unprotectedCount)} EXPOSED</span>`
+            : (exposed.length > 0
+                ? `<span style="color:var(--green)">${fmtNum(exposed.length)} blocked</span>`
+                : '<span style="color:var(--green)">Clean</span>')
+        }</div>
+      </div>
+    </div>
+  `;
+
+  if (broken.length > 0) {
+    html += `
+      <div class="sub-heading">Broken Internal HTML &amp; CSS References</div>
+      <div class="table-scroll"><table>
+        <thead>
+          <tr><th>Source Location</th><th>Attr</th><th>Broken Target</th></tr>
+        </thead>
+        <tbody>
+          ${broken.slice(0, 15).map(b => `
+            <tr>
+              <td class="key-cell">${esc(b.source_file)}:${b.line}</td>
+              <td><span class="badge badge-muted" style="margin-left:0">${esc(b.kind)}</span></td>
+              <td class="key-cell">${esc(b.target_path)}${b.suggestion ? `<div class="sub-note hint-warn">${esc(b.suggestion)}</div>` : ''}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table></div>
+      ${broken.length > 15 ? `<div class="sub-note" style="color:var(--muted);margin-top:6px">Showing 15 of ${fmtNum(broken.length)} broken internal references</div>` : ''}
+    `;
+  }
+
+  if (sm.missing_on_disk?.length > 0 || sm.unlisted_html_pages?.length > 0) {
+    html += `<div class="sub-heading">Sitemap Coverage Drift</div><div class="finding-list">`;
+    (sm.missing_on_disk || []).forEach(u => {
+      html += `<div class="finding-item">${severityBadge('err')}<span class="finding-scope">sitemap</span><span>Listed URL missing on disk: <code>${esc(u)}</code></span></div>`;
+    });
+    (sm.unlisted_html_pages || []).forEach(u => {
+      html += `<div class="finding-item">${severityBadge('warn')}<span class="finding-scope">html</span><span>On-disk page omitted from sitemap: <code>${esc(u)}</code></span></div>`;
+    });
+    html += `</div>`;
+  }
+
+  if (exposed.length > 0) {
+    html += `<div class="sub-heading">Sensitive / Dotfile Artifacts in DocumentRoot</div><div class="finding-list">`;
+    exposed.forEach(e => {
+      html += `<div class="finding-item">${severityBadge(e.severity)}<span class="finding-scope">${esc(e.web_path)}</span><span>${esc(e.note)}</span></div>`;
+    });
+    html += `</div>`;
+  }
+
+  const unhit = Array.isArray(ca.unhit_assets) ? ca.unhit_assets : [];
+  if (unhit.length > 0) {
+    html += `
+      <div class="sub-heading">Zero-Hit On-Disk Assets (${fmtNum(unhit.length)})</div>
+      <div class="pill-list">
+        ${unhit.slice(0, 12).map(u => `
+          <span class="pill" title="${u.referenced_in_source ? 'Referenced in HTML/CSS, 0 hits in selected window' : 'Unreferenced in HTML/CSS and 0 hits in selected window'}">
+            <span class="dot" style="background:${u.referenced_in_source ? 'var(--cyan)' : 'var(--amber)'}"></span>
+            ${esc(u.web_path)} (${fmtBytes(u.size_bytes)})
+          </span>
+        `).join('')}
+        ${unhit.length > 12 ? `<span class="pill" style="color:var(--muted)">+${fmtNum(unhit.length - 12)} more</span>` : ''}
+      </div>
+    `;
+  }
+
+  document.getElementById('contentAuditBody').innerHTML = html;
+
+  const heavyEl = document.getElementById('heavyAssetsTable');
+  const heavy = Array.isArray(ca.heavy_assets) ? ca.heavy_assets : [];
+  if (heavy.length === 0) {
+    heavyEl.innerHTML = '<div class="empty">No static asset traffic in selected window.</div>';
+  } else {
+    heavyEl.innerHTML = `
+      <div class="table-scroll"><table>
+        <thead>
+          <tr>
+            <th>Asset Path</th>
+            <th class="num">Disk Size</th>
+            <th class="num">200</th>
+            <th class="num">304</th>
+            <th class="num">Cache %</th>
+            <th class="num">Served</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${heavy.map(a => `
+            <tr>
+              <td class="key-cell" title="${esc(a.web_path)}">${esc(a.web_path)}</td>
+              <td class="num">${fmtBytes(a.size_bytes)}</td>
+              <td class="num">${fmtNum(a.hits_200)}</td>
+              <td class="num">${fmtNum(a.hits_304)}</td>
+              <td class="num">${fmtFixed(a.cache_hit_pct, 1)}%</td>
+              <td class="num">${fmtBytes(a.bytes_served)}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table></div>
+    `;
+  }
+}
+
+function hdrFlag(on, label) {
+  return `<span class="hdr-flag ${on ? 'hdr-on' : 'hdr-off'}" title="${esc(label)}: ${on ? 'configured' : 'missing'}">${esc(label)}</span>`;
+}
+
+function renderSystemAudit(ha, el) {
+  const httpdCard = document.getElementById('httpdAuditCard');
+  const errCard = document.getElementById('errorLogsCard');
+  const secGrid = document.getElementById('securityGrid');
+  if (secGrid) {
+    secGrid.style.gridTemplateColumns = el ? '' : '1fr';
+  }
+
+  if (ha) {
+    httpdCard.style.display = '';
+    const bannerPart = el && el.server_banner ? `${el.server_banner} · ` : '';
+    document.getElementById('httpdAuditHint').textContent =
+      `${bannerPart}${ha.files_loaded.length} confs · ${ha.vhosts.length} vhosts`;
+
+    let hHtml = '';
+    if (el && (el.server_banner || el.selinux_context)) {
+      hHtml += `<div class="pill-list" style="margin-top:0;margin-bottom:12px;">
+        ${el.server_banner ? `<span class="pill"><span class="dot" style="background:var(--green)"></span>${esc(el.server_banner)}</span>` : ''}
+        ${el.selinux_context ? `<span class="pill" title="Active SELinux domain"><span class="dot" style="background:var(--cyan)"></span>SELinux: ${esc(el.selinux_context)}</span>` : ''}
+      </div>`;
+    }
+
+    if (Array.isArray(ha.findings) && ha.findings.length > 0) {
+      hHtml += `<div class="finding-list">
+        ${ha.findings.map(f => `
+          <div class="finding-item">
+            ${severityBadge(f.severity)}
+            <span class="finding-scope">${esc(f.scope)}</span>
+            <span>${esc(f.message)}</span>
+          </div>
+        `).join('')}
+      </div>`;
+    }
+
+    if (Array.isArray(ha.vhosts) && ha.vhosts.length > 0) {
+      hHtml += `
+        <div class="sub-heading">Configured VirtualHosts</div>
+        <div class="table-scroll"><table>
+          <thead>
+            <tr>
+              <th>ServerName</th>
+              <th>Listen</th>
+              <th>Role</th>
+              <th>Security Headers</th>
+              <th class="num">Rules</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${ha.vhosts.map(v => {
+              let role = '<span class="badge badge-ok" style="margin-left:0">Live</span>';
+              if (v.is_sinkhole) role = '<span class="badge badge-muted" style="margin-left:0">403 Sinkhole</span>';
+              else if (v.is_pure_redirect && v.port === 80 && v.redirects_to_https) role = '<span class="badge badge-info" style="margin-left:0">301 → HTTPS</span>';
+              else if (v.is_pure_redirect) role = '<span class="badge badge-info" style="margin-left:0">301 Redirect</span>';
+
+              const sh = v.security_headers || {};
+              const headersCell = (!v.ssl || v.is_sinkhole || v.is_pure_redirect)
+                ? '<span style="color:var(--muted);font-size:11px">n/a</span>'
+                : (
+                    hdrFlag(sh.hsts, 'HSTS') +
+                    hdrFlag(sh.csp, 'CSP') +
+                    hdrFlag(sh.x_content_type_options, 'nosniff') +
+                    hdrFlag(sh.x_frame_options || sh.csp, 'Frame') +
+                    hdrFlag(sh.referrer_policy, 'Ref')
+                  );
+              const aliases = (v.server_aliases && v.server_aliases.length)
+                ? ` (+${v.server_aliases.join(', ')})`
+                : '';
+              return `
+                <tr>
+                  <td class="key-cell" title="${esc((v.server_name || '(default)') + aliases + ' — ' + v.source_file)}">${esc(v.server_name || '(default)')}</td>
+                  <td style="font-family:var(--mono);font-size:12px">${esc(v.listen)}</td>
+                  <td>${role}</td>
+                  <td>${headersCell}</td>
+                  <td class="num">${fmtNum(v.rule_count)}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table></div>
+      `;
+    }
+
+    document.getElementById('httpdAuditBody').innerHTML = hHtml;
+  } else {
+    httpdCard.style.display = 'none';
+  }
+
+  if (el) {
+    errCard.style.display = '';
+    document.getElementById('errorLogsHint').textContent =
+      `${fmtNum(el.files_scanned)} file(s) · ${fmtNum(el.restarts)} restarts · ${fmtNum(el.graceful_reloads)} reloads`;
+
+    const errEvents = Number(el.error_event_count || 0);
+    const warnEvents = Number(el.warn_event_count || 0);
+    const actEvents = Number(el.actionable_count || 0);
+    const serverBadge = errEvents > 0
+      ? '<span class="badge badge-err">Error</span>'
+      : warnEvents > 0
+        ? '<span class="badge badge-warn">Warn</span>'
+        : '<span class="badge badge-ok">Clean</span>';
+
+    let eHtml = `
+      <div class="mini-stats">
+        <div class="mini-stat">
+          <div class="label">Server / Config Events</div>
+          <div class="val">${fmtNum(actEvents)} ${serverBadge}</div>
+        </div>
+        <div class="mini-stat">
+          <div class="label">Blocked Scanner Probes</div>
+          <div class="val">${fmtNum(el.scanner_blocked_count)} <span class="badge badge-info">Denied</span></div>
+        </div>
+        <div class="mini-stat">
+          <div class="label">Daemon Lifecycle</div>
+          <div class="val">${fmtNum(el.restarts)} up · ${fmtNum(el.graceful_reloads)} reload</div>
+        </div>
+      </div>
+    `;
+
+    const actGroups = Array.isArray(el.actionable_groups) ? el.actionable_groups : [];
+    if (actGroups.length > 0) {
+      const headingLabel = actEvents > 0
+        ? 'Server &amp; Configuration Warnings / Errors'
+        : 'Historical Configuration Notices (Resolved)';
+      eHtml += `
+        <div class="sub-heading-row">
+          <div class="sub-heading">${headingLabel}</div>
+          <span class="sub-heading-hint">Click code for diagnosis</span>
+        </div>
+        <div class="table-scroll"><table>
+          <thead>
+            <tr><th>Code</th><th>Message</th><th class="num">Count</th><th class="num">IPs</th></tr>
+          </thead>
+          <tbody>
+            ${actGroups.slice(0, 10).map((g, idx) => `
+              <tr>
+                <td style="white-space:nowrap">
+                  <button type="button" class="code-btn" data-err-kind="actionable" data-err-idx="${idx}" aria-label="View diagnosis for ${esc(g.code || g.module_level)}" title="Click for explanation and live server diagnosis">${esc(g.code || g.module_level)}</button>
+                </td>
+                <td class="key-cell" title="${esc(g.message)}">${esc(g.message)}</td>
+                <td class="num">${fmtNum(g.count)}</td>
+                <td class="num">${fmtNum(g.unique_ips)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table></div>
+        ${actGroups.length > 10 ? `<div class="sub-note" style="color:var(--muted);margin-top:6px">Showing top 10 of ${fmtNum(actGroups.length)} server event groups</div>` : ''}
+      `;
+    } else {
+      eHtml += '<div class="empty" style="padding:12px 8px">No actionable Apache server errors in this window.</div>';
+    }
+
+    const blkGroups = Array.isArray(el.blocked_groups) ? el.blocked_groups : [];
+    if (blkGroups.length > 0) {
+      eHtml += `
+        <div class="sub-heading-row">
+          <div class="sub-heading">Blocked Exploit &amp; Dotfile Probes (ErrorLog)</div>
+          <span class="sub-heading-hint">Click code for details</span>
+        </div>
+        <div class="table-scroll"><table>
+          <thead>
+            <tr><th>Code</th><th>Category</th><th class="num">Blocked</th><th class="num">IPs</th></tr>
+          </thead>
+          <tbody>
+            ${blkGroups.slice(0, 6).map((g, idx) => `
+              <tr>
+                <td style="white-space:nowrap">
+                  <button type="button" class="code-btn" data-err-kind="blocked" data-err-idx="${idx}" aria-label="View details for ${esc(g.code || g.module_level)}" title="Click for explanation and live server diagnosis">${esc(g.code || g.module_level)}</button>
+                </td>
+                <td class="key-cell" title="${esc(g.message)}">${esc(g.message)}</td>
+                <td class="num">${fmtNum(g.count)}</td>
+                <td class="num">${fmtNum(g.unique_ips)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table></div>
+        ${blkGroups.length > 6 ? `<div class="sub-note" style="color:var(--muted);margin-top:6px">Showing top 6 of ${fmtNum(blkGroups.length)} blocked probe categories</div>` : ''}
+      `;
+    }
+
+    const errBodyEl = document.getElementById('errorLogsBody');
+    preserveFocusInContainer(errBodyEl, () => { errBodyEl.innerHTML = eHtml; });
+  } else {
+    errCard.style.display = 'none';
+  }
+}
+
+function renderPathTable(elId, rows, showBandwidth) {
+  const el = document.getElementById(elId);
+  if (!rows || rows.length === 0) {
+    el.innerHTML = '<div class="empty">No entries</div>';
+    return;
+  }
+  const maxHits = Math.max(...rows.map(r => r.hits), 1);
+  el.innerHTML = `
+    <div class="table-scroll"><table>
+      <thead>
+        <tr>
+          <th>Path</th>
+          <th class="num">Hits</th>
+          <th class="num">IPs</th>
+          ${showBandwidth ? '<th class="num">Bytes</th><th class="num">Err</th>' : ''}
+        </tr>
+      </thead>
+      <tbody>
+        ${rows.map(r => `
+          <tr>
+            <td class="key-cell" title="${esc(r.path)}">
+              <div class="bar-bg">${esc(r.path)}
+                <div class="bar-fill" style="width:${(r.hits / maxHits) * 100}%"></div>
+              </div>
+            </td>
+            <td class="num">${fmtNum(r.hits)}</td>
+            <td class="num">${fmtNum(r.unique_visitors)}</td>
+            ${showBandwidth ? `<td class="num">${fmtBytes(r.bytes)}</td><td class="num">${fmtNum(r.errors)}</td>` : ''}
+          </tr>
+        `).join('')}
+      </tbody>
+    </table></div>`;
+}
+
+function networkTypeBadge(nt, noLeftMargin) {
+  const style = noLeftMargin ? ' style="margin-left:0"' : '';
+  switch (nt) {
+    case 'isp': return `<span class="badge badge-ok"${style} title="Residential, mobile, university, or enterprise ISP">ISP</span>`;
+    case 'cloud': return `<span class="badge badge-warn"${style} title="Public cloud, VPS, or dedicated datacenter hosting">Cloud</span>`;
+    case 'cdn': return `<span class="badge badge-info"${style} title="CDN or edge reverse proxy">CDN</span>`;
+    case 'lan': return `<span class="badge badge-muted"${style} title="Local / RFC1918 private network">LAN</span>`;
+    default: return '';
+  }
+}
+
+function networkTypeColor(nt) {
+  switch (nt) {
+    case 'isp': return 'var(--green)';
+    case 'cloud': return 'var(--amber)';
+    case 'cdn': return 'var(--cyan)';
+    case 'lan': return 'var(--accent)';
+    default: return 'var(--muted)';
+  }
+}
+
+function renderNetworkMixStrip(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return '';
+  const totalHits = Math.max(rows.reduce((acc, r) => acc + Number(r.hits || 0), 0), 1);
+  return `
+    <div class="net-bar">
+      ${rows.map(r => `<div class="status-seg" style="width:${(Number(r.hits || 0) / totalHits) * 100}%;background:${networkTypeColor(r.network_type)}" title="${esc(r.label)}: ${fmtNum(r.hits)} hits (${fmtFixed(r.share_pct, 1)}%) across ${fmtNum(r.unique_ips)} IPs"></div>`).join('')}
+    </div>
+    <div class="pill-list" style="margin-top:0">
+      ${rows.map(r => `<span class="pill" title="${fmtNum(r.unique_ips)} distinct IPs · ${fmtBytes(r.bytes)}"><span class="dot" style="background:${networkTypeColor(r.network_type)}"></span>${esc(r.label)}: ${fmtNum(r.hits)} (${fmtFixed(r.share_pct, 1)}%)</span>`).join('')}
+    </div>
+  `;
+}
+
+function renderCountriesTable(elId, rows, showBandwidth) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  if (!Array.isArray(rows) || rows.length === 0) {
+    el.innerHTML = '<div class="empty">No country records in selected window.</div>';
+    return;
+  }
+  const maxHits = Math.max(...rows.map(r => r.hits), 1);
+  el.innerHTML = `
+    <div class="table-scroll"><table>
+      <thead>
+        <tr>
+          <th>Country</th>
+          <th class="num">Hits</th>
+          <th class="num">Share</th>
+          <th class="num">IPs</th>
+          ${showBandwidth ? '<th class="num">Bytes</th>' : ''}
+        </tr>
+      </thead>
+      <tbody>
+        ${rows.map(r => `
+          <tr>
+            <td class="key-cell" title="${esc(r.country_name)} (${esc(r.country_code)})">
+              <div class="bar-bg">
+                <span class="cc-tag">${esc(r.country_code)}</span>${esc(r.country_name)}
+                <div class="bar-fill" style="width:${(r.hits / maxHits) * 100}%"></div>
+              </div>
+            </td>
+            <td class="num">${fmtNum(r.hits)}</td>
+            <td class="num">${fmtFixed(r.share_pct, 1)}%</td>
+            <td class="num">${fmtNum(r.unique_ips)}</td>
+            ${showBandwidth ? `<td class="num">${fmtBytes(r.bytes)}</td>` : ''}
+          </tr>
+        `).join('')}
+      </tbody>
+    </table></div>
+  `;
+}
+
+function renderAsnsTable(elId, rows, showBandwidth) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  if (!Array.isArray(rows) || rows.length === 0) {
+    el.innerHTML = '<div class="empty">No ASN records in selected window.</div>';
+    return;
+  }
+  const maxHits = Math.max(...rows.map(r => r.hits), 1);
+  el.innerHTML = `
+    <div class="table-scroll"><table>
+      <thead>
+        <tr>
+          <th>Autonomous System</th>
+          <th>Type</th>
+          <th class="num">Hits</th>
+          <th class="num">Share</th>
+          <th class="num">IPs</th>
+          ${showBandwidth ? '<th class="num">Bytes</th>' : ''}
+        </tr>
+      </thead>
+      <tbody>
+        ${rows.map(r => {
+          const label = `AS${r.asn} ${r.as_org || ''}`.trim();
+          const ccPrefix = r.top_country ? `<span class="cc-tag" title="Primary country observed for AS${r.asn}">${esc(r.top_country)}</span>` : '';
+          return `
+            <tr>
+              <td class="key-cell" title="${esc(label)}">
+                <div class="bar-bg">${ccPrefix}<span style="color:var(--accent)">AS${r.asn}</span> ${esc(r.as_org || '')}
+                  <div class="bar-fill" style="width:${(r.hits / maxHits) * 100}%;background:${networkTypeColor(r.network_type)}"></div>
+                </div>
+              </td>
+              <td>${networkTypeBadge(r.network_type, true) || '<span class="badge badge-muted" style="margin-left:0">—</span>'}</td>
+              <td class="num">${fmtNum(r.hits)}</td>
+              <td class="num">${fmtFixed(r.share_pct, 1)}%</td>
+              <td class="num">${fmtNum(r.unique_ips)}</td>
+              ${showBandwidth ? `<td class="num">${fmtBytes(r.bytes)}</td>` : ''}
+            </tr>
+          `;
+        }).join('')}
+      </tbody>
+    </table></div>
+  `;
+}
+
+function renderTopIpsTable(elId, rows) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  if (!Array.isArray(rows) || rows.length === 0) {
+    el.innerHTML = '<div class="empty">No entries</div>';
+    return;
+  }
+  const maxHits = Math.max(...rows.map(r => r.hits), 1);
+  el.innerHTML = `
+    <div class="table-scroll"><table>
+      <thead>
+        <tr>
+          <th>Client IP</th>
+          <th class="num">Hits</th>
+          <th class="num">Bytes</th>
+          <th class="num">Err</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rows.map(r => {
+          const ccTag = r.country_code
+            ? `<span class="cc-tag" title="${esc(r.country_name || r.country_code)}">${esc(r.country_code)}</span>`
+            : '';
+          const netBadge = r.network_type && r.network_type !== 'lan'
+            ? networkTypeBadge(r.network_type, false)
+            : '';
+          const botBadge = r.is_bot ? '<span class="badge badge-bot">bot</span>' : '';
+          const subParts = [];
+          if (r.city) subParts.push(r.city);
+          else if (r.country_name && r.country_code !== 'LAN') subParts.push(r.country_name);
+          if (r.asn) {
+            subParts.push(r.as_org ? `AS${r.asn} ${r.as_org}` : `AS${r.asn}`);
+          } else if (r.as_org && r.country_code !== 'LAN') {
+            subParts.push(r.as_org);
+          }
+          const subHtml = subParts.length > 0
+            ? `<div class="sub-note" style="color:var(--muted)">${esc(subParts.join(' · '))}</div>`
+            : '';
+          const fullTitle = subParts.length > 0 ? `${r.key} — ${subParts.join(' · ')}` : r.key;
+          return `
+            <tr>
+              <td class="key-cell" title="${esc(fullTitle)}">
+                <div class="bar-bg">${ccTag}<button type="button" class="ip-link-btn" data-inspect-ip="${esc(r.key)}" title="Click to inspect all requests &amp; ErrorLog events from ${esc(r.key)}">${esc(r.key)}</button>${netBadge}${botBadge}
+                  ${subHtml}
+                  <div class="bar-fill" style="width:${(r.hits / maxHits) * 100}%"></div>
+                </div>
+              </td>
+              <td class="num">${fmtNum(r.hits)}</td>
+              <td class="num">${fmtBytes(r.bytes)}</td>
+              <td class="num">${fmtNum(r.errors)}</td>
+            </tr>
+          `;
+        }).join('')}
+      </tbody>
+    </table></div>
+  `;
+}
+
+function renderGeoIpSections(geo, summary) {
+  const setupCard = document.getElementById('geoTrafficSetupCard');
+  const mixCard = document.getElementById('networkMixCard');
+  const trafficGrid = document.getElementById('geoTrafficGrid');
+  const scannerCard = document.getElementById('scannerGeoCard');
+  const dbsCard = document.getElementById('geoipDbsCard');
+
+  const loaded = Boolean(geo && geo.loaded);
+  if (setupCard) setupCard.style.display = loaded ? 'none' : '';
+
+  if (loaded) {
+    const netTypes = Array.isArray(geo.network_types) ? geo.network_types : [];
+    if (mixCard) {
+      if (geo.has_asn_db && netTypes.length > 0) {
+        mixCard.style.display = '';
+        document.getElementById('networkMixBody').innerHTML = renderNetworkMixStrip(netTypes);
+      } else {
+        mixCard.style.display = 'none';
+      }
+    }
+
+    if (trafficGrid) {
+      trafficGrid.style.display = '';
+      if (geo.has_country_db) {
+        const cRows = Array.isArray(geo.top_countries) ? geo.top_countries : [];
+        document.getElementById('topCountriesHint').textContent = `${fmtNum(cRows.length)} countries in window`;
+        renderCountriesTable('topCountriesTable', cRows, true);
+      } else {
+        document.getElementById('topCountriesHint').textContent = 'Country .mmdb not installed';
+        document.getElementById('topCountriesTable').innerHTML =
+          '<div class="empty">Add a Country or City <code>.mmdb</code> file to <code>/var/lib/GeoIP</code> for country breakdown.</div>';
+      }
+
+      if (geo.has_asn_db) {
+        const aRows = Array.isArray(geo.top_asns) ? geo.top_asns : [];
+        document.getElementById('topAsnsHint').textContent = `${fmtNum(aRows.length)} top ASNs in window`;
+        renderAsnsTable('topAsnsTable', aRows, true);
+      } else {
+        document.getElementById('topAsnsHint').textContent = 'ASN .mmdb not installed';
+        document.getElementById('topAsnsTable').innerHTML =
+          '<div class="empty">Add an ASN <code>.mmdb</code> file to <code>/var/lib/GeoIP</code> for ASN &amp; cloud/ISP classification.</div>';
+      }
+    }
+
+    const scCountries = Array.isArray(geo.scanner_countries) ? geo.scanner_countries : [];
+    const scAsns = Array.isArray(geo.scanner_asns) ? geo.scanner_asns : [];
+    const scNet = Array.isArray(geo.scanner_network_types) ? geo.scanner_network_types : [];
+    if (scannerCard && (scCountries.length > 0 || scAsns.length > 0)) {
+      scannerCard.style.display = '';
+      const noiseTotal = Number(summary?.scanner_noise_requests || 0);
+      document.getElementById('scannerGeoHint').textContent =
+        `Attributed across ${fmtNum(noiseTotal)} filtered scanner & sinkhole requests`;
+      const mixEl = document.getElementById('scannerGeoMix');
+      if (mixEl) {
+        mixEl.style.display = (geo.has_asn_db && scNet.length > 0) ? '' : 'none';
+        mixEl.innerHTML = (geo.has_asn_db && scNet.length > 0) ? renderNetworkMixStrip(scNet) : '';
+      }
+      renderCountriesTable('scannerCountriesTable', scCountries.slice(0, 10), false);
+      renderAsnsTable('scannerAsnsTable', scAsns.slice(0, 10), false);
+    } else if (scannerCard) {
+      scannerCard.style.display = 'none';
+    }
+
+    const dbs = Array.isArray(geo.databases) ? geo.databases : [];
+    if (dbsCard && dbs.length > 0) {
+      dbsCard.style.display = '';
+      document.getElementById('geoipDbsHint').textContent =
+        `${fmtNum(dbs.length)} active .mmdb file(s) · hot-reloaded on update`;
+      document.getElementById('geoipDbsTable').innerHTML = `
+        <div class="table-scroll"><table>
+          <thead>
+            <tr>
+              <th>Database File</th>
+              <th>Type</th>
+              <th>IP Tree</th>
+              <th>Record Size</th>
+              <th class="num">Nodes</th>
+              <th class="num">File Size</th>
+              <th>Build Date</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${dbs.map(d => {
+              const epochNum = Number(d.build_epoch);
+              const builtDate = Number.isFinite(epochNum) && epochNum > 0 ? new Date(epochNum * 1000) : null;
+              const built = builtDate && !Number.isNaN(builtDate.getTime())
+                ? builtDate.toISOString().slice(0, 10)
+                : '—';
+              const ipTree = d.ip_version === 6 ? 'IPv6 + IPv4' : 'IPv4';
+              return `
+                <tr>
+                  <td class="key-cell" title="${esc(d.path)}">${esc(d.file_name)}</td>
+                  <td><span class="badge badge-info" style="margin-left:0">${esc(d.database_type)}</span></td>
+                  <td>${ipTree}</td>
+                  <td style="font-family:var(--mono);font-size:12px">${fmtNum(d.record_size)}-bit</td>
+                  <td class="num">${fmtNum(d.node_count)}</td>
+                  <td class="num">${fmtBytes(d.size_bytes)}</td>
+                  <td style="font-family:var(--mono);font-size:12px">${esc(built)}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table></div>
+      `;
+    } else if (dbsCard) {
+      dbsCard.style.display = 'none';
+    }
+  } else {
+    if (mixCard) mixCard.style.display = 'none';
+    if (trafficGrid) trafficGrid.style.display = 'none';
+    if (scannerCard) scannerCard.style.display = 'none';
+    if (dbsCard) dbsCard.style.display = 'none';
+  }
+}
+
+function renderKeyTable(elId, rows, showBotBadge, showErrors) {
+  const el = document.getElementById(elId);
+  if (!rows || rows.length === 0) {
+    el.innerHTML = '<div class="empty">No entries</div>';
+    return;
+  }
+  const maxHits = Math.max(...rows.map(r => r.hits), 1);
+  el.innerHTML = `
+    <div class="table-scroll"><table>
+      <thead>
+        <tr>
+          <th>Value</th>
+          <th class="num">Hits</th>
+          <th class="num">Bytes</th>
+          ${showErrors ? '<th class="num">Err</th>' : ''}
+        </tr>
+      </thead>
+      <tbody>
+        ${rows.map(r => `
+          <tr>
+            <td class="key-cell" title="${esc(r.key)}">
+              <div class="bar-bg">${esc(r.key)}${showBotBadge && r.is_bot ? '<span class="badge badge-bot">bot</span>' : ''}
+                <div class="bar-fill" style="width:${(r.hits / maxHits) * 100}%"></div>
+              </div>
+            </td>
+            <td class="num">${fmtNum(r.hits)}</td>
+            <td class="num">${fmtBytes(r.bytes)}</td>
+            ${showErrors ? `<td class="num">${fmtNum(r.errors)}</td>` : ''}
+          </tr>
+        `).join('')}
+      </tbody>
+    </table></div>`;
+}
+
+function renderSourceFiles(files) {
+  const el = document.getElementById('sourceFilesTable');
+  if (!files || files.length === 0) {
+    el.innerHTML = '<div class="empty">No matching log files found in log directory.</div>';
+    return;
+  }
+  el.innerHTML = `
+    <div class="table-scroll"><table>
+      <thead>
+        <tr>
+          <th>File</th>
+          <th class="num">Size</th>
+          <th class="num">Parsed</th>
+          <th class="num">Skipped</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${files.map(f => {
+          let badge = '<span class="badge badge-ok">live</span>';
+          if (f.error) badge = `<span class="badge badge-err" title="${esc(f.error)}">error</span>`;
+          else if (f.cached) badge = f.compressed
+            ? '<span class="badge badge-ok">cached gz</span>'
+            : '<span class="badge badge-ok">cached</span>';
+          else if (f.compressed) badge = '<span class="badge badge-warn">parsed gz</span>';
+          const sinkholeBadge = f.sinkhole
+            ? '<span class="badge badge-muted" title="Catch-all / raw-IP sinkhole log">sinkhole</span>'
+            : '';
+          return `
+            <tr>
+              <td class="key-cell">${esc(f.name)}</td>
+              <td class="num">${fmtBytes(f.size_bytes)}</td>
+              <td class="num">${fmtNum(f.parsed_lines)}</td>
+              <td class="num">${fmtNum(f.skipped_lines)}</td>
+              <td>${badge}${sinkholeBadge}${f.error ? ` <span style="color:var(--red);font-size:12px">${esc(f.error)}</span>` : ''}</td>
+            </tr>`;
+        }).join('')}
+      </tbody>
+    </table></div>`;
+}
+
+// Wire controls
+document.getElementById('rangeSelector').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-range]');
+  if (!btn) return;
+  state.range = btn.dataset.range;
+  document.querySelectorAll('#rangeSelector button').forEach(b => {
+    const active = b === btn;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  fetchStats();
+});
+
+document.getElementById('excludeNoise').addEventListener('change', (e) => {
+  state.excludeNoise = e.target.checked;
+  fetchStats();
+});
+
+document.getElementById('excludeBots').addEventListener('change', (e) => {
+  state.excludeBots = e.target.checked;
+  fetchStats();
+});
+
+document.getElementById('vhostSelect').addEventListener('change', (e) => {
+  state.vhost = e.target.value;
+  fetchStats();
+});
+
+function refreshActionableOnly() {
+  if (!lastReportData) return;
+  const resolvedIssues = Array.isArray(lastReportData.resolved_issues) ? lastReportData.resolved_issues : [];
+  const ignoredIssues = Array.isArray(lastReportData.ignored_issues) ? lastReportData.ignored_issues : [];
+  const hasGroundTruth = Boolean(lastReportData.httpd_audit || lastReportData.content_audit);
+  updateActionableToggleButtons(resolvedIssues, ignoredIssues);
+  renderActionableTable('actionableTable', lastReportData.actionable_issues, resolvedIssues, ignoredIssues, hasGroundTruth);
+}
+
+document.getElementById('toggleResolvedBtn').addEventListener('click', () => {
+  state.showResolved = !state.showResolved;
+  refreshActionableOnly();
+});
+
+document.getElementById('toggleIgnoredBtn').addEventListener('click', () => {
+  state.showIgnored = !state.showIgnored;
+  refreshActionableOnly();
+});
+
+let errorModalReturnFocusEl = null;
+
+function fmtLocalTs(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? String(iso) : d.toLocaleString();
+}
+
+function verdictBadgeClass(kind) {
+  if (kind === 'ok') return 'badge-ok';
+  if (kind === 'info') return 'badge-info';
+  if (kind === 'err') return 'badge-err';
+  return 'badge-warn';
+}
+
+function openErrorModal(g, triggerEl) {
+  if (!g) return;
+  errorModalReturnFocusEl = triggerEl || null;
+
+  const codes = Array.isArray(g.observed_codes) && g.observed_codes.length > 0
+    ? g.observed_codes
+    : (g.code ? [g.code] : []);
+  const codeBadges = codes.map(c => `<span class="badge badge-info" style="font-family:var(--mono)">${esc(c)}</span>`).join('');
+  const modBadge = g.module_level
+    ? `<span class="badge badge-muted" style="font-family:var(--mono)">${esc(g.module_level)}</span>`
+    : '';
+  const verdBadge = g.verdict
+    ? `<span class="badge ${verdictBadgeClass(g.verdict_kind)}">${esc(g.verdict)}</span>`
+    : '';
+
+  document.getElementById('errorModalBadges').innerHTML = codeBadges + modBadge + verdBadge;
+  document.getElementById('errorModalTitle').textContent = g.title || g.code || g.module_level || 'Apache Error Event';
+
+  const vhostsText = Array.isArray(g.vhosts) && g.vhosts.length > 0 ? g.vhosts.join(', ') : '—';
+  const calloutKind = ['ok', 'info', 'warn', 'err'].includes(g.verdict_kind) ? g.verdict_kind : 'warn';
+  const sampleIps = Array.isArray(g.sample_ips) ? g.sample_ips : [];
+
+  let bodyHtml = `
+    <div class="modal-meta-grid">
+      <div class="modal-meta-cell">
+        <div class="k">Occurrences</div>
+        <div class="v">${fmtNum(g.count)}</div>
+      </div>
+      <div class="modal-meta-cell">
+        <div class="k">Distinct IPs</div>
+        <div class="v">${fmtNum(g.unique_ips)}</div>
+      </div>
+      <div class="modal-meta-cell">
+        <div class="k">Log Scope</div>
+        <div class="v" style="font-family:var(--mono);font-size:12px">${esc(vhostsText)}</div>
+      </div>
+      <div class="modal-meta-cell">
+        <div class="k">Last Seen</div>
+        <div class="v" style="font-size:12px">${esc(fmtLocalTs(g.last_seen))}</div>
+      </div>
+    </div>
+
+    <div>
+      <div class="modal-section-label">Logged Message / Category</div>
+      <div class="modal-logbox">${esc(g.message)}</div>
+    </div>
+
+    <div>
+      <div class="modal-section-label">What This Apache Code Means</div>
+      <div class="modal-section-text">${esc(g.explanation || '')}</div>
+    </div>
+
+    <div class="modal-callout callout-${calloutKind}">
+      <div class="modal-section-label">Live Diagnosis on This Server</div>
+      <div class="modal-section-text">${esc(g.diagnosis || '')}</div>
+    </div>
+
+    <div>
+      <div class="modal-section-label">Recommended Action</div>
+      <div class="modal-section-text">${esc(g.recommendation || '')}</div>
+    </div>
+  `;
+
+  const sampleIpDetails = Array.isArray(g.sample_ip_details) ? g.sample_ip_details : [];
+  if (sampleIpDetails.length > 0) {
+    bodyHtml += `
+      <div>
+        <div class="modal-section-label">Top Client IPs (Click IP to Inspect Activity)</div>
+        <div class="pill-list" style="margin-top:4px;gap:6px">
+          ${sampleIpDetails.map(d => {
+            const netB = d.network_type ? networkTypeBadge(d.network_type, true) : '';
+            const geoSpan = d.geo_label ? `<span class="ip-chip-geo">· ${esc(d.geo_label)}</span>` : '';
+            return `<button type="button" class="ip-chip ip-chip-btn" data-inspect-ip="${esc(d.ip)}" title="Inspect full request &amp; ErrorLog history for ${esc(d.ip)}"><span>${esc(d.ip)} (${fmtNum(d.hits)})</span>${netB}${geoSpan}</button>`;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  } else if (sampleIps.length > 0) {
+    bodyHtml += `
+      <div>
+        <div class="modal-section-label">Top Client IPs (Click IP to Inspect Activity)</div>
+        <div class="pill-list" style="margin-top:4px;gap:6px">
+          ${sampleIps.map(raw => {
+            const bareIp = String(raw).split(' ')[0];
+            return `<button type="button" class="ip-chip ip-chip-btn" data-inspect-ip="${esc(bareIp)}" title="Inspect ${esc(bareIp)}">${esc(raw)}</button>`;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  document.getElementById('errorModalBody').innerHTML = bodyHtml;
+  const modal = document.getElementById('errorModal');
+  modal.style.display = 'flex';
+  document.body.style.overflow = 'hidden';
+  document.getElementById('errorModalClose').focus();
+}
+
+function closeErrorModal() {
+  const modal = document.getElementById('errorModal');
+  if (modal.style.display === 'none') return;
+  modal.style.display = 'none';
+  document.body.style.overflow = '';
+  if (errorModalReturnFocusEl && typeof errorModalReturnFocusEl.focus === 'function') {
+    errorModalReturnFocusEl.focus();
+  }
+  errorModalReturnFocusEl = null;
+}
+
+document.getElementById('errorLogsBody').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-err-kind]');
+  if (!btn || !lastReportData || !lastReportData.error_logs) return;
+  const kind = btn.getAttribute('data-err-kind');
+  const idx = Number(btn.getAttribute('data-err-idx'));
+  const list = kind === 'blocked'
+    ? lastReportData.error_logs.blocked_groups
+    : lastReportData.error_logs.actionable_groups;
+  if (Array.isArray(list) && idx >= 0 && idx < list.length) {
+    openErrorModal(list[idx], btn);
+  }
+});
+
+let modalMouseDownOnBackdrop = false;
+let ipModalMouseDownOnBackdrop = false;
+let ipModalReturnFocusEl = null;
+let activeIpController = null;
+let ipModalState = {
+  ip: '',
+  fullHistory: false,
+  eventFilter: 'all',
+  report: null
+};
+
+function ipClassificationBadge(cls, label) {
+  switch (cls) {
+    case 'human': return `<span class="badge badge-ok">${esc(label || 'Human Visitor')}</span>`;
+    case 'crawler': return `<span class="badge badge-info">${esc(label || 'Search / AI Crawler')}</span>`;
+    case 'bot': return `<span class="badge badge-bot">${esc(label || 'Automated Bot')}</span>`;
+    case 'scanner': return `<span class="badge badge-err">${esc(label || 'Vulnerability Scanner')}</span>`;
+    default: return `<span class="badge badge-muted">${esc(label || 'No Traffic')}</span>`;
+  }
+}
+
+function ipClassificationCallout(cls) {
+  switch (cls) {
+    case 'human': return 'ok';
+    case 'crawler': return 'info';
+    case 'scanner': return 'err';
+    default: return 'warn';
+  }
+}
+
+function ipEventDispositionBadge(ev) {
+  if (ev.kind === 'error_log') {
+    return ev.disposition === 'blocked'
+      ? '<span class="badge badge-info" style="margin-left:0">Blocked</span>'
+      : '<span class="badge badge-err" style="margin-left:0">ErrorLog</span>';
+  }
+  switch (ev.disposition) {
+    case 'clean': return '<span class="badge badge-ok" style="margin-left:0">Clean</span>';
+    case 'actionable': return '<span class="badge badge-err" style="margin-left:0">Actionable</span>';
+    case 'sinkhole': return '<span class="badge badge-muted" style="margin-left:0">Sinkhole</span>';
+    default: return '<span class="badge badge-warn" style="margin-left:0">Noise</span>';
+  }
+}
+
+function renderIpModalReport() {
+  const rep = ipModalState.report;
+  const bodyEl = document.getElementById('ipModalBody');
+  if (!rep || !bodyEl) return;
+
+  const g = rep.geo || null;
+  let badgesHtml = ipClassificationBadge(rep.classification, rep.classification_label);
+  if (g && g.country_code) {
+    const loc = g.city
+      ? `${g.country_code} · ${g.city}, ${g.country_name || g.country_code}`
+      : `${g.country_code} · ${g.country_name || g.country_code}`;
+    badgesHtml += `<span class="badge badge-info">${esc(loc)}</span>`;
+  }
+  if (g && g.asn) {
+    const asnText = g.as_org ? `AS${g.asn} ${g.as_org}` : `AS${g.asn}`;
+    badgesHtml += `<span class="badge badge-muted" style="text-transform:none;font-family:var(--mono)">${esc(asnText)}</span>`;
+  }
+  if (g && g.network_type && g.network_type !== 'unknown') {
+    badgesHtml += networkTypeBadge(g.network_type, true);
+  }
+  document.getElementById('ipModalBadges').innerHTML = badgesHtml;
+  document.getElementById('ipModalTitle').textContent = rep.ip;
+
+  const activeTotal = Number(rep.total_requests || 0) + Number(rep.error_log_events || 0);
+  const allTotal = Number(rep.all_time_requests || 0) + Number(rep.all_time_error_events || 0);
+  const hasMoreOutsideFilter = !ipModalState.fullHistory && allTotal > activeTotal;
+  const isFilteredDashboard = state.range !== 'all' || Boolean(state.vhost);
+
+  const scopeToolbar = isFilteredDashboard ? `
+    <div class="ip-modal-toolbar">
+      <div style="font-size:12px;color:var(--muted)">
+        ${ipModalState.fullHistory
+          ? `Showing full log history across all vhosts (${fmtNum(allTotal)} total events)`
+          : `Scoped to active filter (${esc(rep.range)}${rep.vhost_filter ? ' · ' + esc(rep.vhost_filter) : ''})${hasMoreOutsideFilter ? ` — <strong>${fmtNum(allTotal)}</strong> total events in full history` : ''}`}
+      </div>
+      <div class="segmented" id="ipScopeToggle" role="group" aria-label="IP inspection scope">
+        <button type="button" data-ip-scope="current" class="${!ipModalState.fullHistory ? 'active' : ''}">Active Filter</button>
+        <button type="button" data-ip-scope="all" class="${ipModalState.fullHistory ? 'active' : ''}">All History (${fmtNum(allTotal)})</button>
+      </div>
+    </div>
+  ` : '';
+
+  const spanNote = rep.first_seen && rep.last_seen
+    ? `${fmtLocalTs(rep.first_seen)} → ${fmtLocalTs(rep.last_seen)} (${fmtDuration(rep.span_secs)})`
+    : 'No matching timestamps in selected scope';
+
+  const vhosts = Array.isArray(rep.vhosts) ? rep.vhosts : [];
+  const codes = Array.isArray(rep.status_codes) ? rep.status_codes : [];
+  const methods = Array.isArray(rep.methods) ? rep.methods : [];
+  const uas = Array.isArray(rep.user_agents) ? rep.user_agents : [];
+  const allEvents = Array.isArray(rep.events) ? rep.events : [];
+
+  const filteredEvents = allEvents.filter(ev => {
+    if (ipModalState.eventFilter === 'errors') {
+      return ev.kind === 'error_log' || Number(ev.status || 0) >= 400;
+    }
+    if (ipModalState.eventFilter === 'clean') {
+      return ev.kind === 'access' && ev.disposition === 'clean';
+    }
+    return true;
+  });
+
+  let html = `
+    ${scopeToolbar}
+    <div class="modal-callout callout-${ipClassificationCallout(rep.classification)}">
+      <div class="modal-section-label">Behavioral Profile &amp; Classification</div>
+      <div class="modal-section-text">${esc(rep.classification_reason)}</div>
+      <div class="sub-note" style="color:var(--muted);margin-top:4px">Observed window: ${esc(spanNote)}</div>
+    </div>
+
+    <div class="modal-meta-grid">
+      <div class="modal-meta-cell">
+        <div class="k">HTTP Requests</div>
+        <div class="v">${fmtNum(rep.total_requests)}</div>
+        <div class="sub-note" style="color:var(--muted)">${fmtNum(rep.status_2xx + rep.status_3xx)} ok · ${fmtNum(rep.status_4xx + rep.status_5xx)} err</div>
+      </div>
+      <div class="modal-meta-cell">
+        <div class="k">Bandwidth Served</div>
+        <div class="v">${fmtBytes(rep.total_bytes)}</div>
+        <div class="sub-note" style="color:var(--muted)">${fmtNum(rep.clean_hits)} clean · ${fmtNum(rep.actionable_hits)} actionable</div>
+      </div>
+      <div class="modal-meta-cell">
+        <div class="k">Scanner / Sinkhole</div>
+        <div class="v">${fmtNum(rep.noise_hits)}</div>
+        <div class="sub-note" style="color:var(--muted)">${fmtNum(rep.sinkhole_hits)} raw-IP sinkhole</div>
+      </div>
+      <div class="modal-meta-cell">
+        <div class="k">Apache ErrorLog</div>
+        <div class="v">${fmtNum(rep.error_log_events)}</div>
+        <div class="sub-note" style="color:var(--muted)">Matched [client IP]</div>
+      </div>
+    </div>
+  `;
+
+  if (vhosts.length > 0 || codes.length > 0 || methods.length > 0) {
+    html += `
+      <div>
+        <div class="modal-section-label">Targeted VHosts, Status Codes &amp; HTTP Methods</div>
+        <div class="pill-list" style="margin-top:4px;gap:6px">
+          ${vhosts.map(v => `<span class="pill" title="${fmtBytes(v.bytes)}"><span class="dot" style="background:${v.name.includes('sinkhole') ? 'var(--amber)' : 'var(--accent)'}"></span>${esc(v.name)}: ${fmtNum(v.hits)}</span>`).join('')}
+          ${codes.map(sc => `<span class="pill"><span class="dot" style="background:${statusColor(sc.code)}"></span>${sc.code}: ${fmtNum(sc.count)}</span>`).join('')}
+          ${methods.map(m => `<span class="pill">${esc(m.method)}: ${fmtNum(m.count)}</span>`).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  if (uas.length > 0) {
+    html += `
+      <div>
+        <div class="modal-section-label">Observed User-Agent Strings (${fmtNum(uas.length)})</div>
+        <div class="finding-list" style="margin-bottom:0">
+          ${uas.map(u => `
+            <div class="finding-item" style="justify-content:space-between;gap:12px">
+              <span style="font-family:var(--mono);font-size:11.5px;word-break:break-all">${esc(u.user_agent)}${u.is_bot ? '<span class="badge badge-bot">bot</span>' : ''}</span>
+              <span class="finding-scope">${fmtNum(u.hits)} hits</span>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  html += `
+    <div>
+      <div class="ip-modal-toolbar" style="margin-bottom:6px">
+        <div class="modal-section-label" style="margin-bottom:0">
+          Chronological Request &amp; ErrorLog Trail (${fmtNum(filteredEvents.length)}${rep.events_truncated ? ` of ${fmtNum(rep.total_events)} newest` : ''})
+        </div>
+        <div class="segmented" id="ipEventFilter" role="group" aria-label="Filter IP events">
+          <button type="button" data-ip-evfilter="all" class="${ipModalState.eventFilter === 'all' ? 'active' : ''}">All (${fmtNum(allEvents.length)})</button>
+          <button type="button" data-ip-evfilter="clean" class="${ipModalState.eventFilter === 'clean' ? 'active' : ''}">Clean</button>
+          <button type="button" data-ip-evfilter="errors" class="${ipModalState.eventFilter === 'errors' ? 'active' : ''}">4xx/5xx &amp; ErrorLog</button>
+        </div>
+      </div>
+      ${filteredEvents.length === 0
+        ? '<div class="empty" style="padding:18px 8px;background:#090e1c;border:1px solid var(--border);border-radius:8px">No events match this filter in the current scope.</div>'
+        : `<div class="ip-events-scroll"><table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>VHost / Log</th>
+                <th>Code</th>
+                <th>Type</th>
+                <th>Request / Apache Message</th>
+                <th class="num">Size</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filteredEvents.map(ev => {
+                const isErrRow = ev.kind === 'error_log' || Number(ev.status || 0) >= 500 || ev.disposition === 'actionable';
+                const isNoiseRow = ev.disposition === 'noise' || ev.disposition === 'sinkhole';
+                const rowCls = isErrRow ? 'ev-row-err' : (isNoiseRow ? 'ev-row-noise' : '');
+                if (ev.kind === 'error_log') {
+                  const codeLbl = ev.code || ev.level || 'ErrorLog';
+                  return `
+                    <tr class="${rowCls}">
+                      <td style="white-space:nowrap;font-family:var(--mono);font-size:11px">${esc(fmtLocalTs(ev.timestamp))}</td>
+                      <td style="font-family:var(--mono);font-size:11px" title="${esc(ev.source_file)}">${esc(ev.vhost || ev.source_file)}</td>
+                      <td style="font-family:var(--mono);color:var(--amber);white-space:nowrap">${esc(codeLbl)}</td>
+                      <td>${ipEventDispositionBadge(ev)}</td>
+                      <td style="font-family:var(--mono);font-size:11.5px;word-break:break-all">
+                        ${esc(ev.message || '')}
+                        <div class="sub-note" style="color:var(--muted)">${esc(ev.source_file)}${ev.level ? ' · ' + esc(ev.level) : ''}</div>
+                      </td>
+                      <td class="num" style="color:var(--muted)">—</td>
+                    </tr>
+                  `;
+                }
+                const st = Number(ev.status || 0);
+                const protoBadge = ev.is_http10 ? '<span class="badge badge-muted">HTTP/1.0</span>' : '';
+                const campBadge = ev.campaign ? `<span class="badge badge-bot" title="Campaign tag">?${esc(ev.campaign)}</span>` : '';
+                const refLine = ev.referer
+                  ? `<div class="sub-note" style="color:var(--muted)">Referer: ${esc(ev.referer)}</div>`
+                  : '';
+                return `
+                  <tr class="${rowCls}">
+                    <td style="white-space:nowrap;font-family:var(--mono);font-size:11px">${esc(fmtLocalTs(ev.timestamp))}</td>
+                    <td style="font-family:var(--mono);font-size:11px" title="${esc(ev.source_file)}">${esc(ev.vhost || ev.source_file)}</td>
+                    <td style="font-family:var(--mono);font-weight:600;color:${statusColor(st)}">${st}</td>
+                    <td>${ipEventDispositionBadge(ev)}</td>
+                    <td style="font-family:var(--mono);font-size:11.5px;word-break:break-all">
+                      <span style="color:var(--cyan)">${esc(ev.method || '')}</span> ${esc(ev.path || '')}${protoBadge}${campBadge}
+                      ${refLine}
+                    </td>
+                    <td class="num">${fmtBytes(ev.bytes || 0)}</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table></div>`
+      }
+    </div>
+  `;
+
+  bodyEl.innerHTML = html;
+}
+
+async function loadIpModalData() {
+  if (activeIpController) activeIpController.abort();
+  const controller = new AbortController();
+  activeIpController = controller;
+  const bodyEl = document.getElementById('ipModalBody');
+  const params = new URLSearchParams({
+    ip: ipModalState.ip,
+    range: ipModalState.fullHistory ? 'all' : state.range,
+    limit: '300'
+  });
+  if (!ipModalState.fullHistory && state.vhost) {
+    params.set('vhost', state.vhost);
+  }
+  try {
+    const res = await fetch('api/ip?' + params.toString(), { signal: controller.signal });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error(detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status}`);
+    }
+    const rep = await res.json();
+    if (rep.ip !== ipModalState.ip) return;
+    ipModalState.report = rep;
+    renderIpModalReport();
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+    bodyEl.innerHTML = `<div class="empty" style="color:var(--red)">Failed to inspect IP: ${esc(err && err.message ? err.message : String(err))}</div>`;
+  } finally {
+    if (activeIpController === controller) activeIpController = null;
+  }
+}
+
+function openIpModal(rawIp, triggerEl) {
+  const ip = String(rawIp || '').trim();
+  if (!ip) return;
+  if (activeIpController) {
+    activeIpController.abort();
+    activeIpController = null;
+  }
+  ipModalReturnFocusEl = triggerEl || null;
+  ipModalState = {
+    ip,
+    fullHistory: false,
+    eventFilter: 'all',
+    report: null
+  };
+  document.getElementById('ipModalBadges').innerHTML = '<span class="badge badge-muted">Loading...</span>';
+  document.getElementById('ipModalTitle').textContent = ip;
+  document.getElementById('ipModalBody').innerHTML = '<div class="empty">Scanning in-memory access and error log chunks...</div>';
+  const copyBtn = document.getElementById('ipModalCopyBtn');
+  if (copyBtn) copyBtn.textContent = 'Copy IP';
+
+  const modal = document.getElementById('ipModal');
+  modal.style.display = 'flex';
+  document.body.style.overflow = 'hidden';
+  document.getElementById('ipModalClose').focus();
+  loadIpModalData();
+}
+
+function closeIpModal() {
+  if (activeIpController) {
+    activeIpController.abort();
+    activeIpController = null;
+  }
+  const modal = document.getElementById('ipModal');
+  if (!modal || modal.style.display === 'none') return;
+  modal.style.display = 'none';
+  const errModal = document.getElementById('errorModal');
+  if (!errModal || errModal.style.display === 'none') {
+    document.body.style.overflow = '';
+  }
+  if (ipModalReturnFocusEl && typeof ipModalReturnFocusEl.focus === 'function') {
+    ipModalReturnFocusEl.focus();
+  }
+  ipModalReturnFocusEl = null;
+}
+
+document.addEventListener('click', (e) => {
+  const ipBtn = e.target.closest('[data-inspect-ip]');
+  if (ipBtn) {
+    const ip = ipBtn.getAttribute('data-inspect-ip');
+    if (ip) openIpModal(ip, ipBtn);
+    return;
+  }
+  const scopeBtn = e.target.closest('button[data-ip-scope]');
+  if (scopeBtn) {
+    const wantFull = scopeBtn.getAttribute('data-ip-scope') === 'all';
+    if (ipModalState.fullHistory !== wantFull) {
+      ipModalState.fullHistory = wantFull;
+      loadIpModalData();
+    }
+    return;
+  }
+  const evFilterBtn = e.target.closest('button[data-ip-evfilter]');
+  if (evFilterBtn) {
+    const nextF = evFilterBtn.getAttribute('data-ip-evfilter') || 'all';
+    if (ipModalState.eventFilter !== nextF) {
+      ipModalState.eventFilter = nextF;
+      renderIpModalReport();
+    }
+  }
+});
+
+document.getElementById('ipSearchBtn').addEventListener('click', () => {
+  const input = document.getElementById('ipSearchInput');
+  const val = (input?.value || '').trim();
+  if (val) openIpModal(val, input);
+});
+document.getElementById('ipSearchInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const val = (e.currentTarget.value || '').trim();
+    if (val) openIpModal(val, e.currentTarget);
+  }
+});
+document.getElementById('ipModalCopyBtn').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  if (!ipModalState.ip || !navigator.clipboard) return;
+  try {
+    await navigator.clipboard.writeText(ipModalState.ip);
+    btn.textContent = 'Copied';
+    setTimeout(() => { btn.textContent = 'Copy IP'; }, 1500);
+  } catch (_) {}
+});
+document.getElementById('ipModalClose').addEventListener('click', closeIpModal);
+document.getElementById('ipModal').addEventListener('mousedown', (e) => {
+  ipModalMouseDownOnBackdrop = (e.target.id === 'ipModal');
+});
+document.getElementById('ipModal').addEventListener('click', (e) => {
+  if (ipModalMouseDownOnBackdrop && e.target.id === 'ipModal') {
+    closeIpModal();
+  }
+  ipModalMouseDownOnBackdrop = false;
+});
+
+document.getElementById('errorModalClose').addEventListener('click', closeErrorModal);
+document.getElementById('errorModal').addEventListener('mousedown', (e) => {
+  modalMouseDownOnBackdrop = (e.target.id === 'errorModal');
+});
+document.getElementById('errorModal').addEventListener('click', (e) => {
+  if (modalMouseDownOnBackdrop && e.target.id === 'errorModal') {
+    closeErrorModal();
+  }
+  modalMouseDownOnBackdrop = false;
+});
+document.addEventListener('keydown', (e) => {
+  const ipModal = document.getElementById('ipModal');
+  const errModal = document.getElementById('errorModal');
+  const activeModal = (ipModal && ipModal.style.display !== 'none')
+    ? ipModal
+    : ((errModal && errModal.style.display !== 'none') ? errModal : null);
+  if (!activeModal) return;
+  if (e.key === 'Escape') {
+    if (activeModal === ipModal) closeIpModal();
+    else closeErrorModal();
+    return;
+  }
+  if (e.key === 'Tab') {
+    const focusable = activeModal.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+});
+
+document.getElementById('actionableTable').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-ignore-action]');
+  if (!btn) return;
+  const path = btn.getAttribute('data-ignore-path');
+  const action = btn.getAttribute('data-ignore-action');
+  if (!path) return;
+
+  btn.disabled = true;
+  try {
+    const res = await fetch('api/ignore', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'webstats'
+      },
+      body: JSON.stringify({ path, ignored: action === 'ignore' })
+    });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error(detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status}`);
+    }
+    etagByQuery.clear();
+    lastRenderedSignature = '';
+    await fetchStats();
+  } catch (err) {
+    btn.disabled = false;
+    showError('Failed to update Won\'t Fix list: ' + (err && err.message ? err.message : String(err)));
+  }
+});
+
+document.getElementById('refreshBtn').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  btn.textContent = 'Scanning...';
+  try {
+    const res = await fetch('api/refresh', {
+      method: 'POST',
+      headers: { 'X-Requested-With': 'webstats' }
+    });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error(detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status}`);
+    }
+    etagByQuery.clear();
+    lastRenderedSignature = '';
+    await fetchStats();
+  } catch (err) {
+    showError('Log rescan failed: ' + (err && err.message ? err.message : String(err)));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Rescan Logs';
+  }
+});
+
+// Keep SVG timeline aspect ratio crisp when viewport width changes
+const timelineWrapEl = document.getElementById('timelineWrap');
+if (typeof ResizeObserver !== 'undefined' && timelineWrapEl) {
+  new ResizeObserver(() => {
+    if (!timelineWrapEl.clientWidth) return;
+    const w = Math.max(320, Math.round(timelineWrapEl.clientWidth));
+    if (Math.abs(w - lastTimelineWidth) >= 4) {
+      renderTimeline(lastTimelineBuckets);
+    }
+  }).observe(timelineWrapEl);
+} else {
+  window.addEventListener('resize', () => {
+    if (state.activeTab === 'overview') renderTimeline(lastTimelineBuckets);
+  });
+}
+
+document.getElementById('tabNav').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-tab]');
+  if (!btn) return;
+  switchTab(btn.getAttribute('data-tab'), { focus: false });
+});
+
+document.getElementById('tabNav').addEventListener('keydown', (e) => {
+  const curIdx = TAB_ORDER.indexOf(state.activeTab);
+  if (curIdx < 0) return;
+  let nextIdx = -1;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+    nextIdx = (curIdx + 1) % TAB_ORDER.length;
+  } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+    nextIdx = (curIdx - 1 + TAB_ORDER.length) % TAB_ORDER.length;
+  } else if (e.key === 'Home') {
+    nextIdx = 0;
+  } else if (e.key === 'End') {
+    nextIdx = TAB_ORDER.length - 1;
+  }
+  if (nextIdx >= 0) {
+    e.preventDefault();
+    switchTab(TAB_ORDER[nextIdx], { focus: true });
+  }
+});
+
+window.addEventListener('hashchange', () => {
+  const rawHash = (location.hash || '').replace(/^#/, '');
+  if (rawHash && TAB_ORDER.includes(rawHash) && rawHash !== state.activeTab) {
+    switchTab(rawHash, { updateHash: false });
+  } else if (!rawHash && state.activeTab !== 'overview') {
+    switchTab('overview', { updateHash: false });
+  }
+});
+
+const initialHashTab = (location.hash || '').replace(/^#/, '');
+if (initialHashTab && TAB_ORDER.includes(initialHashTab)) {
+  switchTab(initialHashTab, { updateHash: false });
+}
+
+// Restore active timeframe, toggles, and vhost after an automatic UI version-upgrade reload
+try {
+  const savedFilters = sessionStorage.getItem('webstats_reload_filters');
+  if (savedFilters) {
+    sessionStorage.removeItem('webstats_reload_filters');
+    const parsed = JSON.parse(savedFilters);
+    if (parsed && ['24h', '7d', '30d', 'all'].includes(parsed.range)) {
+      state.range = parsed.range;
+      document.querySelectorAll('#rangeSelector button').forEach(b => {
+        const active = b.dataset.range === state.range;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+    }
+    if (typeof parsed?.excludeBots === 'boolean') {
+      state.excludeBots = parsed.excludeBots;
+      document.getElementById('excludeBots').checked = state.excludeBots;
+    }
+    if (typeof parsed?.excludeNoise === 'boolean') {
+      state.excludeNoise = parsed.excludeNoise;
+      document.getElementById('excludeNoise').checked = state.excludeNoise;
+    }
+    if (typeof parsed?.vhost === 'string') {
+      state.vhost = parsed.vhost;
+    }
+  }
+} catch (_) {}
+
+// Periodically poll latest background scan snapshot while tab is visible (using ETag / 304)
+const AUTO_POLL_MS = 30000;
+setInterval(() => {
+  if (document.visibilityState === 'visible' && !activeController && !document.getElementById('refreshBtn').disabled) {
+    fetchStats({ isBackgroundPoll: true });
+  }
+}, AUTO_POLL_MS);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !activeController && !document.getElementById('refreshBtn').disabled) {
+    fetchStats({ isBackgroundPoll: true });
+  }
+});
+
+fetchStats();
+</script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+[Unit]
+Description=webstats - Apache/httpd Traffic Dashboard Server
+Wants=network-online.target
+After=network-online.target httpd.service
+
+[Service]
+Type=simple
+# Create a dedicated unprivileged user:
+#   sudo useradd --system --no-create-home --shell /sbin/nologin webstats
+# Grant read-only ACL access to /var/log/httpd (use capital rX so new subdirectories are traversable,
+# and ensure /etc/logrotate.d/httpd uses `create 0640` rather than `0600` so the POSIX ACL mask stays readable):
+#   sudo setfacl -m u:webstats:rx /var/log/httpd
+#   sudo setfacl -m u:webstats:rX /var/log/httpd/*
+#   sudo setfacl -d -m u:webstats:rX /var/log/httpd
+# (/etc/httpd/conf* and /var/www/html are typically world-readable 0755/0644 on RHEL/Rocky/Fedora;
+#  if tightened to 0750, grant `setfacl -R -m u:webstats:rX` on those directories as well.)
+User=webstats
+Group=webstats
+
+# Ensure read-only POSIX ACLs and effective ACL mask on /var/log/httpd (RHEL/Rocky/Fedora) or
+# /var/log/apache2 (Debian/Ubuntu) before dropping privileges
+ExecStartPre=+-/bin/sh -c 'if command -v setfacl >/dev/null 2>&1; then for d in /var/log/httpd /var/log/apache2; do if [ -d "$d" ]; then setfacl -m u:webstats:rx,m::rx "$d" && setfacl -d -m u:webstats:rX,m::rX "$d" && find "$d" -mindepth 1 -exec setfacl -m u:webstats:rX {} +; fi; done; fi'
+
+# Reads optional configuration from /etc/webstats/config (overridden by Environment= or CLI flags)
+ExecStart=/usr/bin/webstats
+
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=2
+TimeoutStopSec=15
+
+# Sandboxing / hardening
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+MemoryDenyWriteExecute=true
+LockPersonality=true
+SystemCallArchitectures=native
+UMask=0027
+RemoveIPC=true
+# Creates /var/lib/webstats owned by webstats:webstats for persisting UI "Won't Fix" ignores
+StateDirectory=webstats
+StateDirectoryMode=0750
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6
+MemoryMax=512M
+TasksMax=256
+
+[Install]
+WantedBy=multi-user.target

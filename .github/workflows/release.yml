@@ -1,0 +1,101 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    name: Build static Linux .rpm, .deb & .tar.gz packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: x86_64-unknown-linux-musl, aarch64-unknown-linux-musl
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Verify version tag matches Cargo.toml & run test suite
+        run: |
+          VERSION="$(awk -F'"' '/^version[[:space:]]*=[[:space:]]*"/ { print $2; exit }' Cargo.toml)"
+          echo "Cargo.toml version: ${VERSION}"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            EXPECTED="v${VERSION}"
+            if [[ "${GITHUB_REF_NAME}" != "${EXPECTED}" ]]; then
+              echo "Error: git tag '${GITHUB_REF_NAME}' does not match Cargo.toml version '${EXPECTED}'." >&2
+              exit 1
+            fi
+          fi
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
+      - name: Install rpmbuild
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends rpm
+
+      - name: Build x86_64 & aarch64 static binaries, .rpm, .deb, .tar.gz, and SHA256SUMS.txt
+        run: |
+          VERSION="$(awk -F'"' '/^version[[:space:]]*=[[:space:]]*"/ { print $2; exit }' Cargo.toml)"
+          DIST_DIR="${PWD}/dist"
+          mkdir -p "${DIST_DIR}"
+
+          for TARGET in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            case "${TARGET}" in
+              x86_64-unknown-linux-musl)  SHORT_ARCH="x86_64" ;;
+              aarch64-unknown-linux-musl) SHORT_ARCH="aarch64" ;;
+            esac
+
+            echo "==> Building static release binary for ${TARGET}..."
+            cargo build --release --locked --target "${TARGET}"
+
+            bash ./deploy/build-rpm.sh --target "${TARGET}" --skip-build
+            bash ./deploy/build-deb.sh --target "${TARGET}" --skip-build
+
+            cp -f target/${TARGET}/rpm/webstats-*.rpm "${DIST_DIR}/"
+            cp -f target/${TARGET}/debian/webstats_*.deb "${DIST_DIR}/"
+
+            TAR_STAGE="${PWD}/target/${TARGET}/tar-stage/webstats-${VERSION}-linux-${SHORT_ARCH}"
+            rm -rf "${TAR_STAGE}"
+            mkdir -p "${TAR_STAGE}/deploy"
+            install -m 0755 "target/${TARGET}/release/webstats" "${TAR_STAGE}/webstats"
+            install -m 0644 README.md LICENSE "${TAR_STAGE}/"
+            install -m 0644 deploy/config deploy/webstats.service deploy/zz-webstats-tmpfiles.conf deploy/httpd-webstats.conf "${TAR_STAGE}/deploy/"
+            install -m 0755 deploy/update-geoip.sh "${TAR_STAGE}/deploy/update-geoip.sh"
+            tar -C "${PWD}/target/${TARGET}/tar-stage" -czf "${DIST_DIR}/webstats-${VERSION}-linux-${SHORT_ARCH}.tar.gz" "webstats-${VERSION}-linux-${SHORT_ARCH}"
+          done
+
+          (cd "${DIST_DIR}" && sha256sum webstats* > SHA256SUMS.txt)
+          ls -lh "${DIST_DIR}"
+          cat "${DIST_DIR}/SHA256SUMS.txt"
+
+      - name: Upload workflow build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: webstats-packages
+          path: dist/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/* \
+              --title "webstats ${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi
