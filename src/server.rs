@@ -3498,6 +3498,7 @@ ErrorLog "logs/error_log"
                 Request::builder()
                     .method("POST")
                     .uri("/api/github/config")
+                    .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"enabled":true}"#))
                     .unwrap(),
             )
