@@ -52,8 +52,10 @@ SystemCallArchitectures=native
 UMask=0027
 RemoveIPC=true
 # Creates /var/lib/webstats owned by webstats:webstats for persisting UI "Won't Fix" ignores
+# and allows atomic UI updates to /etc/webstats/config (e.g. opt-in github_stats toggle)
 StateDirectory=webstats
 StateDirectoryMode=0750
+ReadWritePaths=-/etc/webstats
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6
 MemoryMax=512M

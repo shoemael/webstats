@@ -19,6 +19,7 @@ Most log analyzers only see log lines. On a public Apache server, that means you
 - **Cookie-free traffic and crawler stats.** Estimates human pageviews, 30-minute sessions, returning visitors, bounce rate, landing/exit pages, page-to-download conversions, referral channels, `?utm_*`/`?ref=`/`?via=` tags, device/browser splits, and search/AI crawler activity.
 - **Per-IP activity inspector.** Click any IP to stream a combined timeline of its `access_log` requests and `ErrorLog` entries, observed User-Agents, behavioral classification, and GeoIP/ASN details.
 - **Optional offline GeoIP and ASN lookup.** Includes a built-in pure-Rust `.mmdb` reader (no C libraries or external GeoIP crates) supporting free DB-IP Lite, MaxMind GeoLite2, and IPinfo Lite databases with automatic hot-reloading.
+- **Opt-in GitHub Releases download tracking.** Auto-discovers `github.com/<owner>/<repo>/releases/...` links in your `DocumentRoot` HTML. Off by default (zero outbound network calls); enabling it from the dashboard disclaimer dialog or `/etc/webstats/config` (`github_stats = true`) polls `api.github.com` hourly over pure-Rust TLS with `ETag` caching, tracks `24h`/`7d`/`30d` download deltas, and flags missing linked release assets.
 
 ## Try it locally
 
@@ -46,7 +47,7 @@ To build packages yourself (`.cargo/config.toml` uses Rust's bundled `rust-lld` 
 
 ```bash
 ./deploy/build-rpm.sh
-sudo dnf install -y ./target/x86_64-unknown-linux-musl/rpm/webstats-0.7.2-1.x86_64.rpm
+sudo dnf install -y ./target/x86_64-unknown-linux-musl/rpm/webstats-0.8.0-1.x86_64.rpm
 sudo systemctl enable --now webstats
 ```
 
@@ -54,7 +55,7 @@ sudo systemctl enable --now webstats
 
 ```bash
 ./deploy/build-deb.sh
-sudo apt install -y ./target/x86_64-unknown-linux-musl/debian/webstats_0.7.2-1_amd64.deb
+sudo apt install -y ./target/x86_64-unknown-linux-musl/debian/webstats_0.8.0-1_amd64.deb
 sudo systemctl enable --now webstats
 ```
 
@@ -101,6 +102,8 @@ Settings load in order of increasing precedence: built-in defaults, `/etc/websta
 | `top_n` | `WEBSTATS_TOP_N` | `--top-n <N>` | `25` (`1..=500`) |
 | `include_pattern` | `WEBSTATS_INCLUDE_PATTERN` | `--include-pattern <SUBSTR>` | `access` (`*error*` logs are always scanned) |
 | `all_files` | `WEBSTATS_ALL_FILES` | `--all-files` | `false` |
+| `github_stats` | `WEBSTATS_GITHUB_STATS` | `--github-stats` / `--no-github-stats` | `false` (opt-in hourly `api.github.com` polling) |
+| `github_repos` | `WEBSTATS_GITHUB_REPOS` | `--github-repos <CSV>` / `--github-repo <SLUG>` | *(empty; auto-discovers `DocumentRoot` release links)* |
 
 ## HTTP API
 
@@ -109,6 +112,8 @@ Settings load in order of increasing precedence: built-in defaults, `/etc/websta
 - `GET /api/stats?range=all&exclude_noise=true&exclude_bots=false&vhost=` : Full report JSON (`range`: `24h`, `7d`, `30d`, `all`; supports `If-None-Match` and gzip).
 - `GET /api/ip?ip=<ADDR>&range=all&vhost=&limit=300` : Per-IP profile, GeoIP/ASN lookup, User-Agents, and merged `access_log` + `error_log` timeline.
 - `POST /api/ignore` : Persist or clear a "Won't Fix" path (`{"path":"/site.webmanifest","ignored":true}`). Browser calls require `X-Requested-With: webstats`.
+- `POST /api/github/config` : Opt in or out of hourly GitHub Releases polling and persist `github_stats` in `/etc/webstats/config` (`{"enabled":true}`). Browser calls require `X-Requested-With: webstats`.
+- `POST /api/github/sync` : Trigger a conditional (`If-None-Match`) GitHub Releases refresh when `github_stats` is enabled (`60s` cooldown).
 - `POST /api/refresh` : Trigger an immediate rescan (headerless `curl -X POST` works locally; browser calls require `X-Requested-With: webstats`).
 - `GET /api/health` : Scan status and live process RSS, CPU, and cache stats.
 

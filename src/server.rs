@@ -5,7 +5,7 @@ use std::hash::{Hash, Hasher};
 use std::io::{self, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -16,17 +16,25 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use chrono::Utc;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use serde::{Deserialize, Serialize};
-use tokio::sync::{Mutex, RwLock, Semaphore, broadcast};
+use tokio::sync::{Mutex, Notify, RwLock, Semaphore, broadcast};
 
 use crate::config::{
-    Config, DEBIAN_APACHE2_DIR_PATH, DEBIAN_APACHE2_LOG_DIR_PATH, DEFAULT_HTTPD_DIR_PATH,
-    DEFAULT_LOG_DIR_PATH, DEFAULT_STATE_FILE_PATH, DEFAULT_WEB_ROOT_PATH, normalize_allowed_host,
+    Config, DEBIAN_APACHE2_DIR_PATH, DEBIAN_APACHE2_LOG_DIR_PATH, DEFAULT_CONFIG_PATH,
+    DEFAULT_HTTPD_DIR_PATH, DEFAULT_LOG_DIR_PATH, DEFAULT_STATE_FILE_PATH, DEFAULT_WEB_ROOT_PATH,
+    normalize_allowed_host, persist_github_stats_config,
 };
 use crate::errorlog::ErrorLogScanner;
 use crate::geoip::GeoIpScanner;
+use crate::github::{
+    GITHUB_MANUAL_SYNC_COOLDOWN_SECS, GitHubReleasesReport, PersistedGitHubCache,
+    build_github_releases_report, cache_needs_poll, collect_all_target_repos,
+    load_github_cache_file, poll_github_repositories, resolve_github_cache_path,
+    save_github_cache_file,
+};
 use crate::httpd::HttpdConfig;
 use crate::parser::normalize_ignore_path;
 use crate::runtime::{ProcessTelemetry, RuntimeMonitor};
@@ -101,6 +109,7 @@ pub type RefreshResult = Result<(usize, usize, u64), String>;
 pub struct ReportCacheKey {
     pub snap_gen: u64,
     pub ignore_gen: u64,
+    pub github_gen: u64,
     pub top_n: usize,
     pub range: String,
     pub exclude_bots: bool,
@@ -294,6 +303,7 @@ fn fingerprint_webroot(w: &crate::webroot::WebRootAudit) -> u64 {
         d.expected_sha256.hash(&mut hasher);
         d.actual_sha256.hash(&mut hasher);
     }
+    w.github_repos.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -369,6 +379,16 @@ pub struct AppState {
     pub ui_ignored: Arc<RwLock<Arc<HashSet<String>>>>,
     pub ignore_gen: Arc<AtomicU64>,
     pub ignore_write_lock: Arc<Mutex<()>>,
+    pub config_file: Arc<RwLock<PathBuf>>,
+    pub github_enabled: Arc<AtomicBool>,
+    pub github_syncing: Arc<AtomicBool>,
+    pub github_cache_file: Arc<RwLock<PathBuf>>,
+    pub github_cache: Arc<RwLock<Arc<PersistedGitHubCache>>>,
+    pub github_gen: Arc<AtomicU64>,
+    pub github_sync_lock: Arc<Mutex<()>>,
+    pub github_config_lock: Arc<Mutex<()>>,
+    pub github_last_manual_sync: Arc<Mutex<Option<Instant>>>,
+    pub github_wake: Arc<Notify>,
     pub report_cache: Arc<Mutex<VecDeque<(ReportCacheKey, CachedReportPayload)>>>,
     pub report_semaphore: Arc<Semaphore>,
     pub runtime_monitor: Arc<RuntimeMonitor>,
@@ -419,6 +439,10 @@ impl AppState {
         let max_concurrent_reports = std::thread::available_parallelism()
             .map(|n| n.get().clamp(2, 8))
             .unwrap_or(4);
+        let github_cache_file = resolve_github_cache_path(&state_file);
+        let loaded_github_cache = load_github_cache_file(&github_cache_file);
+        let initial_config_file = resolve_effective_config_file(&config);
+        let initial_gh_enabled = config.github_stats;
 
         Self {
             config,
@@ -436,12 +460,131 @@ impl AppState {
             ui_ignored: Arc::new(RwLock::new(Arc::new(loaded_ui_ignores))),
             ignore_gen: Arc::new(AtomicU64::new(1)),
             ignore_write_lock: Arc::new(Mutex::new(())),
+            config_file: Arc::new(RwLock::new(initial_config_file)),
+            github_enabled: Arc::new(AtomicBool::new(initial_gh_enabled)),
+            github_syncing: Arc::new(AtomicBool::new(false)),
+            github_cache_file: Arc::new(RwLock::new(github_cache_file)),
+            github_cache: Arc::new(RwLock::new(Arc::new(loaded_github_cache))),
+            github_gen: Arc::new(AtomicU64::new(1)),
+            github_sync_lock: Arc::new(Mutex::new(())),
+            github_config_lock: Arc::new(Mutex::new(())),
+            github_last_manual_sync: Arc::new(Mutex::new(None)),
+            github_wake: Arc::new(Notify::new()),
             report_cache: Arc::new(Mutex::new(VecDeque::with_capacity(
                 MAX_REPORT_CACHE_ENTRIES,
             ))),
             report_semaphore: Arc::new(Semaphore::new(max_concurrent_reports)),
             runtime_monitor: Arc::new(RuntimeMonitor::new()),
         }
+    }
+
+    pub fn spawn_github_poller(&self) {
+        let state = self.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_secs(60));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    _ = ticker.tick() => {},
+                    _ = state.github_wake.notified() => {},
+                }
+                if !state.github_enabled.load(Ordering::Acquire) {
+                    continue;
+                }
+                let _ = state.sync_github_if_due(false).await;
+            }
+        });
+    }
+
+    pub async fn sync_github_if_due(&self, force_all: bool) -> Result<bool, String> {
+        if !self.github_enabled.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let target_repos = {
+            let snap = self.snapshot.read().await;
+            collect_all_target_repos(
+                snap.webroot.as_ref(),
+                &snap.extra_webroots,
+                &self.config.github_repos,
+            )
+        };
+        if target_repos.is_empty() {
+            return Ok(false);
+        }
+
+        let _sync_guard = self.github_sync_lock.lock().await;
+        if !self.github_enabled.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let existing_cache = Arc::clone(&*self.github_cache.read().await);
+        if !force_all && !cache_needs_poll(&existing_cache, &target_repos, Utc::now()) {
+            return Ok(false);
+        }
+
+        self.github_syncing.store(true, Ordering::Release);
+        self.github_gen.fetch_add(1, Ordering::AcqRel);
+        self.report_cache.lock().await.clear();
+
+        let cache_file = self.github_cache_file.read().await.clone();
+        let allow_local_fallback =
+            cfg!(debug_assertions) && self.config.state_file == Path::new(DEFAULT_STATE_FILE_PATH);
+        let poll_res = tokio::task::spawn_blocking(move || {
+            let updated = poll_github_repositories(&existing_cache, &target_repos, force_all);
+            let saved_path = save_github_cache_file(&cache_file, &updated, allow_local_fallback)?;
+            Ok::<(PersistedGitHubCache, PathBuf), String>((updated, saved_path))
+        })
+        .await;
+
+        self.github_syncing.store(false, Ordering::Release);
+
+        match poll_res {
+            Ok(Ok((updated, saved_path))) => {
+                *self.github_cache_file.write().await = saved_path;
+                *self.github_cache.write().await = Arc::new(updated);
+                self.github_gen.fetch_add(1, Ordering::AcqRel);
+                self.report_cache.lock().await.clear();
+                Ok(true)
+            }
+            Ok(Err(err)) => {
+                eprintln!("GitHub cache save warning: {}", err);
+                self.github_gen.fetch_add(1, Ordering::AcqRel);
+                self.report_cache.lock().await.clear();
+                Err(err)
+            }
+            Err(join_err) => {
+                let msg = format!("GitHub poll task failed: {}", join_err);
+                eprintln!("{}", msg);
+                self.github_gen.fetch_add(1, Ordering::AcqRel);
+                self.report_cache.lock().await.clear();
+                Err(msg)
+            }
+        }
+    }
+
+    pub async fn build_github_report_for(
+        &self,
+        snap: &Snapshot,
+        range: &str,
+        vhost_filter: Option<&str>,
+    ) -> GitHubReleasesReport {
+        let enabled = self.github_enabled.load(Ordering::Acquire);
+        let syncing = self.github_syncing.load(Ordering::Acquire);
+        let cfg_file = self.config_file.read().await.clone();
+        let cache = Arc::clone(&*self.github_cache.read().await);
+        let active_wr = snap.webroot_for_vhost(vhost_filter);
+        build_github_releases_report(
+            enabled,
+            &cfg_file,
+            self.config.github_stats_override_source,
+            syncing,
+            &self.config.github_repos,
+            active_wr,
+            &snap.extra_webroots,
+            vhost_filter,
+            snap.httpd.as_ref(),
+            &cache,
+            range,
+        )
     }
 
     /// Runs or joins an in-flight blocking log scan off the async executor and
@@ -570,6 +713,9 @@ impl AppState {
         }
         if changed {
             self.report_cache.lock().await.clear();
+            if self.github_enabled.load(Ordering::Acquire) {
+                self.github_wake.notify_one();
+            }
         }
 
         Ok((entry_count, file_count, duration_ms))
@@ -642,6 +788,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/ip", get(ip_inspector_handler))
         .route("/api/refresh", post(refresh_handler))
         .route("/api/ignore", post(ignore_handler))
+        .route("/api/github/config", post(github_config_handler))
+        .route("/api/github/sync", post(github_sync_handler))
         .route("/api/health", get(health_handler))
         .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES))
         .layer(middleware::from_fn_with_state(
@@ -953,8 +1101,8 @@ fn compute_report_etag(key: &ReportCacheKey) -> String {
         feed(vh.as_bytes());
     }
     format!(
-        "W/\"n{:016x}-s{}-i{}-{:016x}\"",
-        *PROCESS_ETAG_NONCE, key.snap_gen, key.ignore_gen, h
+        "W/\"n{:016x}-s{}-i{}-g{}-{:016x}\"",
+        *PROCESS_ETAG_NONCE, key.snap_gen, key.ignore_gen, key.github_gen, h
     )
 }
 
@@ -1091,10 +1239,12 @@ async fn stats_handler(
         )
     };
     let top_n = state.config.top_n;
+    let github_gen = state.github_gen.load(Ordering::Acquire);
 
     let cache_key = ReportCacheKey {
         snap_gen,
         ignore_gen,
+        github_gen,
         top_n,
         range: range.clone(),
         exclude_bots: query.exclude_bots,
@@ -1142,6 +1292,9 @@ async fn stats_handler(
         return Ok(build_stats_http_response(&headers, &cached));
     }
 
+    let github_report = state
+        .build_github_report_for(&snap, &range, clean_vhost.as_deref())
+        .await;
     let filter = ReportFilter {
         range,
         exclude_bots: query.exclude_bots,
@@ -1158,12 +1311,13 @@ async fn stats_handler(
     let build_join = tokio::spawn(async move {
         let (res, stream_complete) = tokio::task::spawn_blocking(move || {
             let _held_permit = permit;
-            let (report, complete) = snap.build_report_with_ignores_checked(
+            let (mut report, complete) = snap.build_report_with_ignores_checked(
                 &filter,
                 top_n,
                 &config_ignored,
                 &ui_ignored,
             );
+            report.github_releases = Some(github_report);
             let raw_vec = serde_json::to_vec(&report)
                 .map_err(|e| format!("failed to serialize stats report: {}", e))?;
             let gz_vec = if raw_vec.len() >= MIN_GZIP_BYTES {
@@ -1617,6 +1771,179 @@ async fn ignore_handler(
     ))
 }
 
+#[derive(Debug, Deserialize)]
+struct GitHubConfigRequest {
+    enabled: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct GitHubConfigResponse {
+    status: &'static str,
+    enabled: bool,
+    config_file: String,
+    synced_now: bool,
+}
+
+async fn github_config_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<GitHubConfigRequest>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let check_res = {
+        let httpd_hosts = state.httpd_trusted_hosts.read().await;
+        check_mutation_request(&state, &httpd_hosts, &headers)
+    };
+    if let Err(reason) = check_res {
+        eprintln!(
+            "Security guard: rejected POST /api/github/config ({})",
+            reason
+        );
+        return Err((StatusCode::FORBIDDEN, reason.to_string()));
+    }
+
+    if let Some(src) = state.config.github_stats_override_source {
+        let detail = if src == "cli" {
+            "github_stats is locked by a command-line flag (--github-stats / --no-github-stats); remove the CLI flag to toggle from the UI"
+        } else {
+            "github_stats is locked by the WEBSTATS_GITHUB_STATS environment variable; unset it to toggle from the UI"
+        };
+        return Err((StatusCode::CONFLICT, detail.to_string()));
+    }
+
+    let _cfg_guard = state.github_config_lock.lock().await;
+    let target_cfg_path = state.config_file.read().await.clone();
+    let allow_local_fallback =
+        cfg!(debug_assertions) && state.config.config_file == Path::new(DEFAULT_CONFIG_PATH);
+    let want_enabled = req.enabled;
+
+    let saved_cfg_path = tokio::task::spawn_blocking(move || {
+        persist_github_stats_config(&target_cfg_path, want_enabled, allow_local_fallback)
+    })
+    .await
+    .map_err(|e| {
+        eprintln!("Config save task join error: {}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "failed to update configuration file".to_string(),
+        )
+    })?
+    .map_err(|e| {
+        eprintln!("Failed updating github_stats in config file: {}", e);
+        (StatusCode::INTERNAL_SERVER_ERROR, e)
+    })?;
+
+    *state.config_file.write().await = saved_cfg_path.clone();
+    state.github_enabled.store(want_enabled, Ordering::Release);
+    state.github_gen.fetch_add(1, Ordering::AcqRel);
+    state.report_cache.lock().await.clear();
+
+    let mut synced_now = false;
+    if want_enabled {
+        // Attempt an immediate initial sync (bounded to 8s so the UI receives fresh data right away)
+        let bg_state = state.clone();
+        match tokio::time::timeout(Duration::from_secs(8), bg_state.sync_github_if_due(false)).await
+        {
+            Ok(Ok(did_poll)) => {
+                synced_now = did_poll;
+            }
+            Ok(Err(err)) => {
+                eprintln!("Initial GitHub sync warning: {}", err);
+            }
+            Err(_) => {
+                state.github_wake.notify_one();
+            }
+        }
+    }
+
+    Ok((
+        API_SECURITY_HEADERS,
+        Json(GitHubConfigResponse {
+            status: "ok",
+            enabled: want_enabled,
+            config_file: saved_cfg_path.to_string_lossy().into_owned(),
+            synced_now,
+        }),
+    ))
+}
+
+#[derive(Debug, Serialize)]
+struct GitHubSyncResponse {
+    status: &'static str,
+    polled: bool,
+}
+
+async fn github_sync_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let check_res = {
+        let httpd_hosts = state.httpd_trusted_hosts.read().await;
+        check_mutation_request(&state, &httpd_hosts, &headers)
+    };
+    if let Err(reason) = check_res {
+        eprintln!(
+            "Security guard: rejected POST /api/github/sync ({})",
+            reason
+        );
+        return Err((StatusCode::FORBIDDEN, reason.to_string()));
+    }
+
+    if !state.github_enabled.load(Ordering::Acquire) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "GitHub release tracking is currently disabled".to_string(),
+        ));
+    }
+
+    {
+        let guard = state.github_last_manual_sync.lock().await;
+        if let Some(when) = *guard
+            && when.elapsed() < Duration::from_secs(GITHUB_MANUAL_SYNC_COOLDOWN_SECS)
+        {
+            return Ok((
+                API_SECURITY_HEADERS,
+                Json(GitHubSyncResponse {
+                    status: "cooldown",
+                    polled: false,
+                }),
+            ));
+        }
+    }
+
+    {
+        let mut guard = state.github_last_manual_sync.lock().await;
+        *guard = Some(Instant::now());
+    }
+
+    let polled = state.sync_github_if_due(true).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("GitHub sync failed: {}", e),
+        )
+    })?;
+
+    Ok((
+        API_SECURITY_HEADERS,
+        Json(GitHubSyncResponse {
+            status: "ok",
+            polled,
+        }),
+    ))
+}
+
+fn resolve_effective_config_file(config: &Config) -> PathBuf {
+    if config.config_file == Path::new(DEFAULT_CONFIG_PATH) {
+        if fs::File::open(&config.config_file).is_ok() {
+            return config.config_file.clone();
+        }
+        let local_fallback = Path::new(".webstats-config");
+        if cfg!(debug_assertions) && local_fallback.is_file() {
+            return local_fallback.to_path_buf();
+        }
+    }
+    config.config_file.clone()
+}
+
 fn resolve_effective_state_file(config: &Config) -> PathBuf {
     resolve_state_file_with_fallback(&config.state_file, Path::new(".webstats-ignored"))
 }
@@ -1766,6 +2093,8 @@ struct HealthResponse {
     web_root_loaded: bool,
     geoip_loaded: bool,
     geoip_databases: usize,
+    github_stats_enabled: bool,
+    github_repos_cached: usize,
     ignored_paths_count: usize,
     report_cache_entries: usize,
     process: ProcessTelemetry,
@@ -1777,6 +2106,8 @@ async fn health_handler(State(state): State<AppState>) -> impl IntoResponse {
     let ignored_paths_count = state.config_ignored.union(&**ui_ig).count();
     let report_cache_entries = state.report_cache.lock().await.len();
     let error_entries_loaded: usize = snap.error_chunks.iter().map(|c| c.entries.len()).sum();
+    let github_stats_enabled = state.github_enabled.load(Ordering::Acquire);
+    let github_repos_cached = state.github_cache.read().await.repos.len();
     let process = state.runtime_monitor.sample();
     (
         API_SECURITY_HEADERS,
@@ -1795,6 +2126,8 @@ async fn health_handler(State(state): State<AppState>) -> impl IntoResponse {
             web_root_loaded: snap.webroot.is_some(),
             geoip_loaded: snap.geoip.is_some(),
             geoip_databases: snap.geoip.as_ref().map_or(0, |g| g.databases.len()),
+            github_stats_enabled,
+            github_repos_cached,
             ignored_paths_count,
             report_cache_entries,
             process,
@@ -3061,5 +3394,115 @@ ErrorLog "logs/error_log"
                 .unwrap();
         assert_eq!(rotated_json["summary"]["total_requests"], 41);
         assert!(state2.report_cache.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn github_config_endpoint_enforces_csrf_persists_config_and_respects_cli_lock() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let log_dir = dir.path().join("logs");
+        let web_root = dir.path().join("www");
+        let cfg_path = dir.path().join("config");
+        fs::create_dir_all(&log_dir).unwrap();
+        fs::create_dir_all(&web_root).unwrap();
+        fs::write(
+            log_dir.join("access_log"),
+            r#"203.0.113.10 - - [13/Dec/2026:10:00:00 +0000] "GET / HTTP/1.1" 200 1024 "-" "Mozilla/5.0""#,
+        )
+        .unwrap();
+        fs::write(
+            web_root.join("index.html"),
+            r#"<html><body><a href="https://github.com/ExampleOrg/DemoApp/releases/download/v1.0.0/demo.tar.gz">Download</a></body></html>"#,
+        )
+        .unwrap();
+        fs::write(&cfg_path, "# custom config\nbind = 127.0.0.1:8080\n").unwrap();
+
+        let cfg = Config {
+            log_dir: Some(log_dir),
+            httpd_dir: dir.path().join("no_httpd"),
+            web_root: Some(web_root),
+            state_file: dir.path().join("ignored_paths"),
+            config_file: cfg_path.clone(),
+            ..Config::default()
+        };
+        let state = AppState::new(Arc::new(cfg));
+        state.refresh_logs().await.expect("initial scan");
+        let app = build_router(state.clone());
+
+        // Default: disabled, with `exampleorg/demoapp` discovered from DocumentRoot
+        let initial_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/stats?range=all")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let initial_json: serde_json::Value =
+            serde_json::from_slice(&to_bytes(initial_res.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(initial_json["github_releases"]["enabled"], false);
+        assert_eq!(
+            initial_json["github_releases"]["discovered_repos"][0],
+            "exampleorg/demoapp"
+        );
+
+        // Browser POST without X-Requested-With must be rejected (403)
+        let csrf_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/github/config")
+                    .header(header::HOST, "localhost:8080")
+                    .header(header::ORIGIN, "http://localhost:8080")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"enabled":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(csrf_res.status(), StatusCode::FORBIDDEN);
+
+        // Opt-out write persists `github_stats = false` to config file cleanly (zero network calls)
+        let opt_out_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/github/config")
+                    .header(header::HOST, "localhost:8080")
+                    .header(header::ORIGIN, "http://localhost:8080")
+                    .header("x-requested-with", "webstats")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"enabled":false}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(opt_out_res.status(), StatusCode::OK);
+        let saved_cfg = fs::read_to_string(&cfg_path).unwrap();
+        assert!(saved_cfg.contains("# custom config"));
+        assert!(saved_cfg.contains("github_stats = false"));
+
+        // CLI-locked override returns 409 Conflict
+        let locked_cfg = Config {
+            config_file: cfg_path,
+            github_stats_override_source: Some("cli"),
+            ..(*state.config).clone()
+        };
+        let locked_app = build_router(AppState::new(Arc::new(locked_cfg)));
+        let locked_res = locked_app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/github/config")
+                    .body(Body::from(r#"{"enabled":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(locked_res.status(), StatusCode::CONFLICT);
     }
 }

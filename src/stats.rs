@@ -11,6 +11,7 @@ use crate::errorlog::{
     summarize_error_chunks_unbounded,
 };
 use crate::geoip::{GeoIpDb, IpGeoInfo, LoadedGeoDbInfo};
+use crate::github::GitHubReleasesReport;
 use crate::httpd::{
     ConfigFinding, HttpdConfig, LogFormatInfo, RoutingRuleKind, RuleResolution, VHostInfo,
 };
@@ -1979,6 +1980,7 @@ impl Snapshot {
                 error_logs,
                 analytics,
                 geoip,
+                github_releases: None,
             },
             stream_complete,
         )
@@ -4865,6 +4867,8 @@ pub struct StatsReport {
     pub error_logs: Option<ErrorLogSummary>,
     pub analytics: AnalyticsReport,
     pub geoip: GeoReport,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub github_releases: Option<GitHubReleasesReport>,
 }
 
 #[derive(Debug, Serialize)]

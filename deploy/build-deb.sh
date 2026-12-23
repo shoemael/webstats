@@ -168,6 +168,14 @@ set -e
 if [ "$1" = "configure" ]; then
     chown webstats:webstats /var/lib/webstats 2>/dev/null || :
     chmod 0750 /var/lib/webstats 2>/dev/null || :
+    if [ -d /etc/webstats ]; then
+        chown root:webstats /etc/webstats 2>/dev/null || :
+        chmod 0770 /etc/webstats 2>/dev/null || :
+    fi
+    if [ -f /etc/webstats/config ]; then
+        chown root:webstats /etc/webstats/config 2>/dev/null || :
+        chmod 0660 /etc/webstats/config 2>/dev/null || :
+    fi
     systemd-tmpfiles --create /usr/lib/tmpfiles.d/zz-webstats.conf >/dev/null 2>&1 || :
     if command -v setfacl >/dev/null 2>&1; then
         for d in /var/log/apache2 /var/log/httpd; do

@@ -84,6 +84,23 @@ pub struct DownloadDiskArtifact {
     pub actual_sha256: Option<String>,
 }
 
+/// A `/releases/download/<tag>/<asset>` link discovered inside an HTML file in `DocumentRoot`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub struct DiscoveredGitHubAssetLink {
+    pub tag: String,
+    pub asset_name: String,
+    pub source_page: String,
+}
+
+/// A GitHub repository with `/releases...` links discovered inside `DocumentRoot` HTML pages.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct DiscoveredGitHubRepo {
+    pub repo: String,
+    pub linked_tags: Vec<String>,
+    pub linked_assets: Vec<DiscoveredGitHubAssetLink>,
+    pub source_pages: Vec<String>,
+}
+
 /// Full ground-truth audit of the website `DocumentRoot`.
 #[derive(Debug, Clone, Default)]
 pub struct WebRootAudit {
@@ -103,6 +120,7 @@ pub struct WebRootAudit {
     pub sitemap: SitemapAudit,
     pub security_txt: Option<SecurityTxtInfo>,
     pub downloads: Vec<DownloadDiskArtifact>,
+    pub github_repos: Vec<DiscoveredGitHubRepo>,
 }
 
 impl WebRootAudit {
@@ -295,6 +313,7 @@ impl WebRootScanner {
         let mut checksum_entries: HashMap<String, String> = HashMap::new();
         let mut broken_links: Vec<BrokenSourceLink> = Vec::new();
         let mut script_prefixes_set: HashSet<String> = HashSet::new();
+        let mut gh_builder: HashMap<String, GitHubRepoAccumulator> = HashMap::new();
 
         for (disk_path, web_path, size_bytes, _, _) in &raw_files {
             let lower = web_path.to_ascii_lowercase();
@@ -303,8 +322,27 @@ impl WebRootScanner {
                 && *size_bytes <= MAX_TEXT_INSPECT_BYTES
                 && let Some(text) = read_text_lossy(disk_path)
             {
-                let (refs, form_targets, script_blocks) =
+                let (refs, form_targets, script_blocks, gh_hrefs) =
                     extract_html_references_and_scripts(&text, web_path, &own_hosts, httpd);
+                for gh_ref in gh_hrefs {
+                    let acc = gh_builder.entry(gh_ref.repo).or_default();
+                    if gh_ref.has_releases_path {
+                        acc.has_release_link = true;
+                        acc.release_pages.insert(web_path.clone());
+                    } else {
+                        acc.repo_pages.insert(web_path.clone());
+                    }
+                    if let Some(tag) = gh_ref.tag {
+                        acc.tags.insert(tag.clone());
+                        if let Some(asset_name) = gh_ref.asset_name {
+                            acc.assets.insert(DiscoveredGitHubAssetLink {
+                                tag,
+                                asset_name,
+                                source_page: web_path.clone(),
+                            });
+                        }
+                    }
+                }
                 for ft in form_targets {
                     audit.script_referenced_paths.insert(ft);
                 }
@@ -444,6 +482,32 @@ impl WebRootScanner {
         let mut sorted_prefixes: Vec<String> = script_prefixes_set.into_iter().collect();
         sorted_prefixes.sort();
         audit.script_path_prefixes = sorted_prefixes;
+
+        let mut discovered_gh: Vec<DiscoveredGitHubRepo> = gh_builder
+            .into_iter()
+            .filter_map(|(repo, acc)| {
+                if !acc.has_release_link {
+                    return None;
+                }
+                let mut linked_tags: Vec<String> = acc.tags.into_iter().collect();
+                linked_tags.sort();
+                let mut linked_assets: Vec<DiscoveredGitHubAssetLink> =
+                    acc.assets.into_iter().collect();
+                linked_assets.sort();
+                let mut pages_set = acc.release_pages;
+                pages_set.extend(acc.repo_pages);
+                let mut source_pages: Vec<String> = pages_set.into_iter().collect();
+                source_pages.sort();
+                Some(DiscoveredGitHubRepo {
+                    repo,
+                    linked_tags,
+                    linked_assets,
+                    source_pages,
+                })
+            })
+            .collect();
+        discovered_gh.sort_by(|a, b| a.repo.cmp(&b.repo));
+        audit.github_repos = discovered_gh;
 
         // Standard root discovery metadata files are always implicit entrypoints
         for meta in [
@@ -1332,7 +1396,111 @@ fn normalize_local_reference(
 
 type HtmlReference = (usize, &'static str, Option<String>, String);
 
-/// Extracts `(html_and_style_refs, form_action_targets, inline_script_blocks)` from an HTML document.
+#[derive(Default)]
+struct GitHubRepoAccumulator {
+    has_release_link: bool,
+    tags: HashSet<String>,
+    assets: HashSet<DiscoveredGitHubAssetLink>,
+    release_pages: HashSet<String>,
+    repo_pages: HashSet<String>,
+}
+
+struct ParsedGitHubHref {
+    repo: String,
+    has_releases_path: bool,
+    tag: Option<String>,
+    asset_name: Option<String>,
+}
+
+fn parse_github_href(raw_ref: &str) -> Option<ParsedGitHubHref> {
+    let decoded = decode_html_entities(raw_ref);
+    let trimmed = decoded.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let after_host = if lower.starts_with("https://github.com/") {
+        &trimmed["https://github.com/".len()..]
+    } else if lower.starts_with("http://github.com/") {
+        &trimmed["http://github.com/".len()..]
+    } else if lower.starts_with("//github.com/") {
+        &trimmed["//github.com/".len()..]
+    } else {
+        return None;
+    };
+
+    let path_only = after_host.split(['?', '#']).next().unwrap_or("");
+    let segs: Vec<&str> = path_only.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.len() < 2 {
+        return None;
+    }
+    let owner = segs[0];
+    let repo_clean = segs[1].strip_suffix(".git").unwrap_or(segs[1]);
+    if !crate::config::is_valid_github_owner(owner)
+        || !crate::config::is_valid_github_repo_name(repo_clean)
+    {
+        return None;
+    }
+    let repo = format!(
+        "{}/{}",
+        owner.to_ascii_lowercase(),
+        repo_clean.to_ascii_lowercase()
+    );
+
+    if segs.len() == 2 {
+        return Some(ParsedGitHubHref {
+            repo,
+            has_releases_path: false,
+            tag: None,
+            asset_name: None,
+        });
+    }
+
+    if !segs[2].eq_ignore_ascii_case("releases") {
+        return None;
+    }
+
+    if segs.len() == 3 || (segs.len() == 4 && segs[3].eq_ignore_ascii_case("latest")) {
+        return Some(ParsedGitHubHref {
+            repo,
+            has_releases_path: true,
+            tag: None,
+            asset_name: None,
+        });
+    }
+
+    if segs.len() >= 5 && segs[3].eq_ignore_ascii_case("tag") {
+        let raw_tag = segs[4..].join("/");
+        let tag = percent_decode_path(&raw_tag).trim().to_string();
+        return Some(ParsedGitHubHref {
+            repo,
+            has_releases_path: true,
+            tag: (!tag.is_empty()).then_some(tag),
+            asset_name: None,
+        });
+    }
+
+    if segs.len() >= 6 && segs[3].eq_ignore_ascii_case("download") {
+        let asset_raw = segs[segs.len() - 1];
+        let tag_raw = segs[4..segs.len() - 1].join("/");
+        let tag = percent_decode_path(&tag_raw).trim().to_string();
+        let asset = percent_decode_path(asset_raw).trim().to_string();
+        if !tag.is_empty() && !asset.is_empty() {
+            return Some(ParsedGitHubHref {
+                repo,
+                has_releases_path: true,
+                tag: Some(tag),
+                asset_name: Some(asset),
+            });
+        }
+    }
+
+    Some(ParsedGitHubHref {
+        repo,
+        has_releases_path: true,
+        tag: None,
+        asset_name: None,
+    })
+}
+
+/// Extracts `(html_and_style_refs, form_action_targets, inline_script_blocks, github_hrefs)` from an HTML document.
 /// Attributes are parsed strictly inside opening HTML tags (`<tag ...>`), while `<!-- ... -->`
 /// comments and `<script>`/`<template>`/`<textarea>`/`<title>`/`<xmp>` raw-text blocks are masked
 /// and `<style>...</style>` / `style="..."` CSS blocks are inspected for `url(...)` & `@import`.
@@ -1341,12 +1509,18 @@ fn extract_html_references_and_scripts(
     source_web_path: &str,
     own_hosts: &HashSet<String>,
     httpd: Option<&HttpdConfig>,
-) -> (Vec<HtmlReference>, Vec<String>, Vec<String>) {
+) -> (
+    Vec<HtmlReference>,
+    Vec<String>,
+    Vec<String>,
+    Vec<ParsedGitHubHref>,
+) {
     let mut base_dir = parent_web_dir(source_web_path);
     let (cleaned, style_blocks, script_blocks) = mask_html_and_collect_styles_and_scripts(html);
     let bytes = cleaned.as_bytes();
     let mut out = Vec::new();
     let mut form_targets = Vec::new();
+    let mut github_hrefs = Vec::new();
     let mut line = 1usize;
     let mut i = 0usize;
 
@@ -1413,6 +1587,10 @@ fn extract_html_references_and_scripts(
                                 normalize_local_reference(raw_val, &base_dir, own_hosts, httpd)
                             {
                                 out.push((attr_line, "href", h, norm));
+                            } else if tag_lower == "a"
+                                && let Some(gh) = parse_github_href(raw_val)
+                            {
+                                github_hrefs.push(gh);
                             }
                         }
                         "src" => {
@@ -1513,7 +1691,7 @@ fn extract_html_references_and_scripts(
     }
 
     out.sort_by_key(|r| r.0);
-    (out, form_targets, script_blocks)
+    (out, form_targets, script_blocks, github_hrefs)
 }
 
 fn parse_html_tag_attributes(attrs: &str, start_line: usize) -> Vec<(usize, String, &str)> {
@@ -2925,5 +3103,44 @@ DocumentRoot "/var/www/html"
         );
         assert_eq!(audit.security_txt.as_ref().unwrap().status, "invalid");
         assert!(audit.script_referenced_paths.contains("/api.json"));
+    }
+
+    #[test]
+    fn discovers_github_release_projects_without_false_positive_prose_repos() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        fs::write(
+            root.join("index.html"),
+            concat!(
+                "<html><body>\n",
+                "<a href=\"https://github.com/ExampleOrg/AppOne\">AppOne</a>\n",
+                "<a href=\"https://github.com/ExampleOrg/AppOne/releases/download/v1.2.0/AppOne-1.2.0-x64.exe\">Download</a>\n",
+                "<a href=\"https://github.com/rust-lang/rust\">Unrelated Repo Without Releases</a>\n",
+                "</body></html>\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            root.join("appone.html"),
+            concat!(
+                "<html><body>\n",
+                "<a href=\"https://github.com/exampleorg/appone/releases/tag/v1.2.0\">v1.2.0</a>\n",
+                "<a href=\"https://github.com/exampleorg/appone/releases/download/v1.2.0/SHA256SUMS.txt\">SHA256</a>\n",
+                "</body></html>\n",
+            ),
+        )
+        .unwrap();
+
+        let mut scanner = WebRootScanner::new();
+        let audit = scanner.scan(root, None).expect("webroot scan");
+        assert_eq!(audit.github_repos.len(), 1);
+        let gh = &audit.github_repos[0];
+        assert_eq!(gh.repo, "exampleorg/appone");
+        assert_eq!(gh.linked_tags, vec!["v1.2.0".to_string()]);
+        assert_eq!(gh.linked_assets.len(), 2);
+        assert_eq!(
+            gh.source_pages,
+            vec!["/appone.html".to_string(), "/index.html".to_string()]
+        );
     }
 }

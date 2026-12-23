@@ -4,6 +4,7 @@ mod analytics;
 mod config;
 mod errorlog;
 mod geoip;
+mod github;
 mod httpd;
 mod parser;
 mod runtime;
@@ -130,6 +131,9 @@ async fn run_server(config: Arc<Config>) -> i32 {
             }
         }
     });
+
+    // Spawn opt-in hourly GitHub Releases API poller (makes zero outbound connections while disabled)
+    state.spawn_github_poller();
 
     let app = build_router(state);
 

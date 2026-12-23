@@ -10,7 +10,7 @@
 %undefine source_date_epoch_from_changelog
 
 Name:           webstats
-Version:        %{?_pkg_version}%{!?_pkg_version:0.7.2}
+Version:        %{?_pkg_version}%{!?_pkg_version:0.8.0}
 Release:        1%{?dist}
 Summary:        Apache/httpd traffic, content audit, and posture dashboard server
 License:        MIT
@@ -46,6 +46,14 @@ getent passwd webstats >/dev/null || useradd -r -M -g webstats -d /var/lib/webst
 exit 0
 
 %post
+if [ -d /etc/webstats ]; then
+    chgrp webstats /etc/webstats 2>/dev/null || :
+    chmod 0770 /etc/webstats 2>/dev/null || :
+fi
+if [ -f /etc/webstats/config ]; then
+    chgrp webstats /etc/webstats/config 2>/dev/null || :
+    chmod 0660 /etc/webstats/config 2>/dev/null || :
+fi
 restorecon -R /var/lib/webstats /usr/bin/webstats /usr/lib/systemd/system/webstats.service /usr/lib/tmpfiles.d/zz-webstats.conf /etc/webstats >/dev/null 2>&1 || :
 systemd-tmpfiles --create /usr/lib/tmpfiles.d/zz-webstats.conf >/dev/null 2>&1 || :
 if [ -d /var/log/httpd ] && command -v setfacl >/dev/null 2>&1; then
@@ -79,8 +87,8 @@ exit 0
 
 %files
 %{_bindir}/webstats
-%dir %{_sysconfdir}/webstats
-%config(noreplace) %{_sysconfdir}/webstats/config
+%attr(0770,root,webstats) %dir %{_sysconfdir}/webstats
+%attr(0660,root,webstats) %config(noreplace) %{_sysconfdir}/webstats/config
 %{_unitdir}/webstats.service
 %{_tmpfilesdir}/zz-webstats.conf
 %attr(0750,webstats,webstats) %dir %{_sharedstatedir}/webstats

@@ -1122,6 +1122,90 @@
     padding: 2px 8px;
     white-space: nowrap;
   }
+  .toggle-compact {
+    padding: 4px 10px;
+    font-size: 12px;
+    border-radius: 6px;
+    background: var(--panel-alt);
+  }
+  .gh-section-divider {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  .gh-section-divider.gh-section-flush {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+  .gh-repo-card {
+    background: rgba(11, 16, 32, 0.55);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    margin-top: 10px;
+  }
+  .gh-repo-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 14px;
+    margin-bottom: 10px;
+  }
+  .gh-repo-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .gh-repo-link {
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--accent);
+    text-decoration: none;
+  }
+  .gh-repo-link:hover, .gh-repo-link:focus-visible {
+    text-decoration: underline;
+    color: #93c5fd;
+  }
+  .gh-repo-stats {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+  }
+  .modal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 6px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+  .btn-accent {
+    background: var(--accent);
+    color: #081020;
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+  .btn-accent:hover {
+    background: #93c5fd;
+    border-color: #93c5fd;
+  }
+  .btn-danger {
+    background: rgba(248, 113, 113, 0.14);
+    color: var(--red);
+    border-color: rgba(248, 113, 113, 0.42);
+    font-weight: 600;
+  }
+  .btn-danger:hover {
+    background: rgba(248, 113, 113, 0.24);
+  }
 </style>
 </head>
 <body>
@@ -1498,11 +1582,21 @@
         </div>
 
         <section class="card card-wide" id="downloadsCard" style="display:none; margin-bottom: 16px;">
-          <div class="panel-header">
-            <h2>Release Downloads &amp; SHA-256 Integrity</h2>
-            <span class="hint" id="downloadsHint">Verified against on-disk archive size &amp; SHA256SUMS.txt</span>
+          <div class="panel-header panel-header--stacked">
+            <div class="panel-title">
+              <h2>Release Downloads &amp; SHA-256 Integrity</h2>
+              <span class="hint" id="downloadsHint">Verified against on-disk archive size &amp; SHA256SUMS.txt</span>
+            </div>
+            <div class="panel-actions" id="downloadsHeaderActions">
+              <button type="button" class="btn-mini" id="githubSyncNowBtn" style="display:none" title="Poll GitHub Releases API now (ETag conditional)">Sync GitHub</button>
+              <label class="toggle toggle-compact" id="githubStatsToggleWrap" title="Opt-in hourly outbound polling of public GitHub Releases download counts (updates /etc/webstats/config)">
+                <input type="checkbox" id="githubStatsToggle">
+                <span>GitHub release counts</span>
+              </label>
+            </div>
           </div>
           <div id="downloadsTable"></div>
+          <div id="githubDownloadsSection" style="display:none"></div>
         </section>
 
         <section class="grid-2" id="contentAuditSection" style="display:none; margin-bottom: 0;">
@@ -1639,6 +1733,19 @@
   </div>
 </div>
 
+<div class="modal-backdrop" id="githubModal" role="dialog" aria-modal="true" aria-labelledby="githubModalTitle" style="display:none; z-index: 230;">
+  <div class="modal-dialog">
+    <div class="modal-header">
+      <div>
+        <div class="modal-badges" id="githubModalBadges"></div>
+        <h3 class="modal-title" id="githubModalTitle">Outbound GitHub Releases API Sync</h3>
+      </div>
+      <button type="button" class="modal-close" id="githubModalClose" aria-label="Close GitHub sync disclaimer dialog">&times;</button>
+    </div>
+    <div class="modal-body" id="githubModalBody"></div>
+  </div>
+</div>
+
 <script>
 const TAB_ORDER = ['overview', 'analytics', 'traffic', 'content', 'security', 'server'];
 
@@ -1716,10 +1823,20 @@ function updateTabBadges(data, openActionable, hasGroundTruth) {
   // 3. Requests & IPs: raw HTTP requests in window
   setTabPill('tabBadgeTraffic', fmtCompact(s.total_requests) + ' hits', '');
 
-  // 4. Content & Downloads: integrity/link/dotfile/security.txt health or file count
+  // 4. Content & Downloads: integrity/link/dotfile/security.txt/GitHub release link health or file count
   const ca = data.content_audit;
+  const gh = data.github_releases;
+  const ghBroken = (gh && gh.enabled && Number(gh.broken_release_links) > 0)
+    ? Number(gh.broken_release_links)
+    : 0;
   if (!ca) {
-    setTabPill('tabBadgeContent', 'n/a', '');
+    if (ghBroken > 0) {
+      setTabPill('tabBadgeContent', fmtCompact(ghBroken) + ' alert' + (ghBroken === 1 ? '' : 's'), 'err');
+    } else if (gh && gh.enabled && Array.isArray(gh.repos) && gh.repos.length > 0) {
+      setTabPill('tabBadgeContent', fmtCompact(gh.total_binary_downloads) + ' dl', 'ok');
+    } else {
+      setTabPill('tabBadgeContent', 'n/a', '');
+    }
   } else {
     const brokenLinks = Array.isArray(ca.broken_source_links) ? ca.broken_source_links.length : 0;
     const downloads = Array.isArray(ca.downloads) ? ca.downloads : [];
@@ -1734,7 +1851,7 @@ function updateTabBadges(data, openActionable, hasGroundTruth) {
     const sm = ca.sitemap || {};
     const smDrift = (sm.missing_on_disk?.length || 0) + (sm.unlisted_html_pages?.length || 0);
 
-    const errTotal = brokenLinks + badSha + exposedErr + secErr;
+    const errTotal = brokenLinks + badSha + exposedErr + secErr + ghBroken;
     const warnTotal = smDrift + unlistedSha + exposedWarn + secWarn;
     if (errTotal > 0) {
       setTabPill('tabBadgeContent', fmtCompact(errTotal) + ' alert' + (errTotal === 1 ? '' : 's'), 'err');
@@ -2286,7 +2403,7 @@ function render(data) {
   // Tables (section-isolated so a missing/unexpected field in one card never aborts other tabs)
   safeRender('actionableTable', () => renderActionableTable('actionableTable', data.actionable_issues, resolvedIssues, ignoredIssues, hasGroundTruth));
   safeRender('scannerNoiseTable', () => renderPathTable('scannerNoiseTable', data.top_scanner_noise, false));
-  safeRender('downloads', () => renderDownloads(data.content_audit));
+  safeRender('downloads', () => renderDownloads(data.content_audit, data.github_releases, s.range));
   safeRender('contentAudit', () => renderContentAudit(data.content_audit));
   safeRender('systemAudit', () => renderSystemAudit(data.httpd_audit, data.error_logs));
   safeRender('topPathsTable', () => renderPathTable('topPathsTable', data.top_paths, true));
@@ -3088,55 +3205,258 @@ function sha256Badge(status) {
   }
 }
 
-function renderDownloads(ca) {
+function githubAssetStatusBadge(a) {
+  switch (a.status) {
+    case 'verified_link':
+      return '<span class="badge badge-ok" style="margin-left:0">Linked &amp; Live</span>';
+    case 'live_unlinked':
+      return '<span class="badge badge-info" style="margin-left:0">On GitHub</span>';
+    case 'missing_on_github':
+      return '<span class="badge badge-err" style="margin-left:0">Missing on GitHub</span>';
+    case 'pending_repo':
+      return '<span class="badge badge-muted" style="margin-left:0">Pending Release</span>';
+    default:
+      return `<span class="badge badge-muted" style="margin-left:0">${esc(a.status)}</span>`;
+  }
+}
+
+function githubRepoStatusBadge(r) {
+  switch (r.status) {
+    case 'ok':
+      return r.latest_tag
+        ? `<span class="badge badge-ok" style="margin-left:0">Live &middot; ${esc(r.latest_tag)}</span>`
+        : '<span class="badge badge-ok" style="margin-left:0">Live (0 releases)</span>';
+    case 'not_found':
+      return '<span class="badge badge-muted" style="margin-left:0" title="Repository is private or has not been published on GitHub yet">Pending Public Repo</span>';
+    case 'rate_limited':
+      return '<span class="badge badge-warn" style="margin-left:0">Rate Limited</span>';
+    case 'error':
+      return '<span class="badge badge-err" style="margin-left:0">Sync Error</span>';
+    default:
+      return '<span class="badge badge-info" style="margin-left:0">Sync Pending</span>';
+  }
+}
+
+function renderDownloads(ca, gh, activeRange) {
   const card = document.getElementById('downloadsCard');
   const el = document.getElementById('downloadsTable');
-  if (!ca || !Array.isArray(ca.downloads) || ca.downloads.length === 0) {
+  const ghSec = document.getElementById('githubDownloadsSection');
+  const ghToggle = document.getElementById('githubStatsToggle');
+  const ghSyncBtn = document.getElementById('githubSyncNowBtn');
+
+  const localDownloads = (ca && Array.isArray(ca.downloads)) ? ca.downloads : [];
+  const hasLocal = localDownloads.length > 0;
+  const ghDiscovered = (gh && Array.isArray(gh.discovered_repos)) ? gh.discovered_repos : [];
+  const ghConfigured = (gh && Array.isArray(gh.configured_repos)) ? gh.configured_repos : [];
+  const ghEnabled = Boolean(gh && gh.enabled);
+  const hasGithubContext = Boolean(gh && (ghEnabled || ghDiscovered.length > 0 || ghConfigured.length > 0 || ca));
+
+  if (ghToggle) {
+    ghToggle.checked = ghEnabled;
+  }
+  if (ghSyncBtn) {
+    ghSyncBtn.style.display = ghEnabled ? '' : 'none';
+    ghSyncBtn.disabled = Boolean(gh && gh.syncing);
+    ghSyncBtn.textContent = (gh && gh.syncing) ? 'Syncing...' : 'Sync GitHub';
+  }
+
+  if (!hasLocal && !hasGithubContext) {
     card.style.display = 'none';
     return;
   }
   card.style.display = '';
-  const totalCompleted = ca.downloads.reduce((acc, d) => acc + (d.completed_downloads || 0), 0);
-  const totalHuman = ca.downloads.reduce((acc, d) => acc + (d.human_downloads || 0), 0);
-  document.getElementById('downloadsHint').textContent =
-    `${fmtNum(totalCompleted)} completed full downloads (${fmtNum(totalHuman)} human) · ≥95% archive bytes`;
 
-  el.innerHTML = `
-    <div class="table-scroll"><table>
-      <thead>
-        <tr>
-          <th>Release Artifact</th>
-          <th>Integrity</th>
-          <th class="num">Disk Size</th>
-          <th class="num">Completed</th>
-          <th class="num">Human</th>
-          <th class="num">Unique IPs</th>
-          <th class="num">Partial / HEAD</th>
-          <th class="num">Bandwidth</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${ca.downloads.map(d => {
-          const digest = d.actual_sha256 || d.expected_sha256 || '';
-          const shortHash = digest ? `${digest.slice(0, 12)}…${digest.slice(-8)}` : '';
-          return `
-            <tr>
-              <td class="key-cell" title="${esc(d.web_path)}${digest ? '\nSHA-256: ' + esc(digest) : ''}">
-                <div>${esc(d.file_name)}</div>
-                ${shortHash ? `<div class="sub-note" style="color:var(--muted);font-family:var(--mono)">sha256:${esc(shortHash)}</div>` : ''}
-              </td>
-              <td>${sha256Badge(d.sha256_status)}</td>
-              <td class="num">${d.size_bytes ? fmtBytes(d.size_bytes) : '-'}</td>
-              <td class="num"><strong>${fmtNum(d.completed_downloads)}</strong></td>
-              <td class="num">${fmtNum(d.human_downloads)}</td>
-              <td class="num">${fmtNum(d.unique_downloaders)}</td>
-              <td class="num">${fmtNum(d.partial_or_head_hits)}</td>
-              <td class="num">${fmtBytes(d.bytes_served)}</td>
-            </tr>
-          `;
-        }).join('')}
-      </tbody>
-    </table></div>`;
+  const hintParts = [];
+  if (hasLocal) {
+    const totalCompleted = localDownloads.reduce((acc, d) => acc + (d.completed_downloads || 0), 0);
+    const totalHuman = localDownloads.reduce((acc, d) => acc + (d.human_downloads || 0), 0);
+    hintParts.push(`${fmtNum(totalCompleted)} local full downloads (${fmtNum(totalHuman)} human, ≥95% bytes)`);
+  }
+  if (ghEnabled) {
+    const ghReposCount = Array.isArray(gh.repos) ? gh.repos.length : 0;
+    let ghPart = `${fmtNum(gh.total_binary_downloads || 0)} GitHub release downloads across ${fmtNum(ghReposCount)} repo${ghReposCount === 1 ? '' : 's'}`;
+    if (activeRange && activeRange !== 'all' && gh.period_delta_downloads !== null && gh.period_delta_downloads !== undefined) {
+      ghPart += ` (+${fmtNum(gh.period_delta_downloads)} in ${activeRange}${gh.partial_period_history ? '*' : ''})`;
+    }
+    hintParts.push(ghPart);
+  } else if (ghDiscovered.length > 0) {
+    hintParts.push(`${fmtNum(ghDiscovered.length)} GitHub release repo${ghDiscovered.length === 1 ? '' : 's'} discovered in DocumentRoot (sync off)`);
+  }
+  document.getElementById('downloadsHint').textContent = hintParts.length > 0
+    ? hintParts.join(' · ')
+    : 'Verified against on-disk archive size & SHA256SUMS.txt';
+
+  if (hasLocal) {
+    el.style.display = '';
+    el.innerHTML = `
+      <div class="table-scroll"><table>
+        <thead>
+          <tr>
+            <th>Release Artifact</th>
+            <th>Integrity</th>
+            <th class="num">Disk Size</th>
+            <th class="num">Completed</th>
+            <th class="num">Human</th>
+            <th class="num">Unique IPs</th>
+            <th class="num">Partial / HEAD</th>
+            <th class="num">Bandwidth</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${localDownloads.map(d => {
+            const digest = d.actual_sha256 || d.expected_sha256 || '';
+            const shortHash = digest ? `${digest.slice(0, 12)}…${digest.slice(-8)}` : '';
+            return `
+              <tr>
+                <td class="key-cell" title="${esc(d.web_path)}${digest ? '\nSHA-256: ' + esc(digest) : ''}">
+                  <div>${esc(d.file_name)}</div>
+                  ${shortHash ? `<div class="sub-note" style="color:var(--muted);font-family:var(--mono)">sha256:${esc(shortHash)}</div>` : ''}
+                </td>
+                <td>${sha256Badge(d.sha256_status)}</td>
+                <td class="num">${d.size_bytes ? fmtBytes(d.size_bytes) : '-'}</td>
+                <td class="num"><strong>${fmtNum(d.completed_downloads)}</strong></td>
+                <td class="num">${fmtNum(d.human_downloads)}</td>
+                <td class="num">${fmtNum(d.unique_downloaders)}</td>
+                <td class="num">${fmtNum(d.partial_or_head_hits)}</td>
+                <td class="num">${fmtBytes(d.bytes_served)}</td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table></div>`;
+  } else {
+    el.style.display = 'none';
+    el.innerHTML = '';
+  }
+
+  // Render GitHub Release Downloads subsection
+  if (!ghSec) return;
+  const divCls = hasLocal ? 'gh-section-divider' : 'gh-section-divider gh-section-flush';
+  if (!ghEnabled) {
+    if (ghDiscovered.length > 0 || ghConfigured.length > 0) {
+      const allPreview = Array.from(new Set([...ghDiscovered, ...ghConfigured]));
+      ghSec.style.display = '';
+      ghSec.innerHTML = `
+        <div class="${divCls}">
+          <div class="geo-setup-note">
+            <span>Discovered GitHub release links for ${allPreview.map(r => `<code>${esc(r)}</code>`).join(', ')}. Check <strong>GitHub release counts</strong> above to review the outbound HTTPS disclaimer and enable hourly download polling.</span>
+          </div>
+        </div>
+      `;
+    } else {
+      ghSec.style.display = 'none';
+      ghSec.innerHTML = '';
+    }
+    return;
+  }
+
+  ghSec.style.display = '';
+  const repos = Array.isArray(gh.repos) ? gh.repos : [];
+  const showWindowCol = Boolean(activeRange && activeRange !== 'all');
+  const lastPollText = gh.syncing
+    ? 'Syncing with api.github.com...'
+    : (gh.last_polled_at ? `Last hourly check: ${fmtLocalTs(gh.last_polled_at)}` : 'Initial hourly sync pending...');
+
+  if (repos.length === 0) {
+    const scopeNote = state.vhost
+      ? `No GitHub release links found on pages served by <code>${esc(state.vhost)}</code> (switch to <strong>All vhosts</strong> to view other virtual hosts).`
+      : 'No <code>github.com/&lt;owner&gt;/&lt;repo&gt;/releases/...</code> links found in DocumentRoot HTML yet (or add <code>github_repos = owner/repo</code> in <code>/etc/webstats/config</code>).';
+    ghSec.innerHTML = `
+      <div class="${divCls}">
+        <div class="sub-heading-row">
+          <div class="sub-heading" style="margin-top:0">GitHub Release Downloads (Hourly API Sync)</div>
+          <span class="sub-heading-hint">${esc(lastPollText)}</span>
+        </div>
+        <div class="geo-setup-note"><span>${scopeNote}</span></div>
+      </div>
+    `;
+    return;
+  }
+
+  ghSec.innerHTML = `
+    <div class="${divCls}">
+      <div class="sub-heading-row">
+        <div class="sub-heading" style="margin-top:0">GitHub Release Downloads (Hourly API Sync)</div>
+        <span class="sub-heading-hint">${esc(lastPollText)}</span>
+      </div>
+      ${repos.map(r => {
+        const newerBadge = r.newer_release_available && r.latest_tag
+          ? `<span class="badge badge-warn" style="margin-left:0" title="Website links to ${(r.linked_tags || []).join(', ')}, while ${r.latest_tag} is the latest release on GitHub">Site links ${(r.linked_tags || []).map(esc).join(', ')} &middot; ${esc(r.latest_tag)} available</span>`
+          : '';
+        const deltaBadge = (showWindowCol && r.period_delta_downloads !== null && r.period_delta_downloads !== undefined)
+          ? `<span class="badge ${r.period_delta_downloads > 0 ? 'badge-ok' : 'badge-muted'}" style="margin-left:0" title="${r.partial_period_history ? 'Delta since local GitHub polling began (partial window history)' : 'Downloads added during selected ' + activeRange + ' window'}">+${fmtNum(r.period_delta_downloads)} in ${esc(activeRange)}${r.partial_period_history ? '*' : ''}</span>`
+          : '';
+        const priorNote = r.prior_releases_downloads > 0
+          ? `<span class="hint" title="Cumulative binary downloads across older releases not shown below">(+${fmtNum(r.prior_releases_downloads)} on older tags)</span>`
+          : '';
+        const errLine = (r.error_message && r.status !== 'ok')
+          ? `<div class="sub-note" style="color:${r.status === 'not_found' ? 'var(--muted)' : 'var(--amber)'};margin-bottom:8px">${esc(r.error_message)}</div>`
+          : '';
+        const assets = Array.isArray(r.assets) ? r.assets : [];
+
+        return `
+          <div class="gh-repo-card">
+            <div class="gh-repo-header">
+              <div class="gh-repo-title">
+                <a href="${esc(r.html_url)}" target="_blank" rel="noopener noreferrer" class="gh-repo-link">${esc(r.repo)} &nearr;</a>
+                ${githubRepoStatusBadge(r)}
+                ${newerBadge}
+              </div>
+              <div class="gh-repo-stats">
+                <span>Total Downloads: <strong>${fmtNum(r.total_binary_downloads)}</strong></span>
+                ${priorNote}
+                ${deltaBadge}
+              </div>
+            </div>
+            ${errLine}
+            ${assets.length === 0
+              ? '<div class="empty" style="padding:10px 6px">No release assets published yet.</div>'
+              : `<div class="table-scroll"><table>
+                  <thead>
+                    <tr>
+                      <th>Release Artifact</th>
+                      <th>Tag</th>
+                      <th>Site Link &amp; Status</th>
+                      <th class="num">Asset Size</th>
+                      <th class="num">Downloads</th>
+                      ${showWindowCol ? `<th class="num">${esc(activeRange)} Delta</th>` : ''}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${assets.map(a => {
+                      const shortSha = a.sha256 ? `${a.sha256.slice(0, 12)}…${a.sha256.slice(-8)}` : '';
+                      const srcNote = a.source_page ? `<span class="sub-src">from ${esc(a.source_page)}</span>` : '';
+                      const chkPill = a.is_checksum
+                        ? '<span class="badge badge-muted" title="Checksum/signature file (excluded from binary download totals)">checksum</span>'
+                        : '';
+                      const dlDisplay = a.is_checksum
+                        ? `<span style="color:var(--muted)" title="Checksum file downloads (excluded from binary total)">${fmtNum(a.download_count)}</span>`
+                        : `<strong>${fmtNum(a.download_count)}</strong>`;
+                      const deltaCell = showWindowCol
+                        ? `<td class="num">${(!a.is_checksum && a.period_delta !== null && a.period_delta !== undefined) ? ('+' + fmtNum(a.period_delta)) : '—'}</td>`
+                        : '';
+                      return `
+                        <tr>
+                          <td class="key-cell" title="${esc(a.name)}${a.sha256 ? '\nSHA-256: ' + esc(a.sha256) : ''}">
+                            <div>${esc(a.name)}${chkPill}${srcNote}</div>
+                            ${shortSha ? `<div class="sub-note" style="color:var(--muted);font-family:var(--mono)">sha256:${esc(shortSha)}</div>` : ''}
+                          </td>
+                          <td style="font-family:var(--mono);font-size:12px;white-space:nowrap">${esc(a.tag)}</td>
+                          <td>${githubAssetStatusBadge(a)}</td>
+                          <td class="num">${a.size_bytes ? fmtBytes(a.size_bytes) : '—'}</td>
+                          <td class="num">${dlDisplay}</td>
+                          ${deltaCell}
+                        </tr>
+                      `;
+                    }).join('')}
+                  </tbody>
+                </table></div>`
+            }
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
 }
 
 function severityBadge(sev) {
@@ -4466,6 +4786,187 @@ document.getElementById('ipModal').addEventListener('click', (e) => {
   ipModalMouseDownOnBackdrop = false;
 });
 
+let githubModalReturnFocusEl = null;
+let githubModalMouseDownOnBackdrop = false;
+
+function openGithubModal(wantEnable, triggerEl) {
+  githubModalReturnFocusEl = triggerEl || null;
+  const gh = (lastReportData && lastReportData.github_releases) ? lastReportData.github_releases : {};
+  const cfgPath = gh.config_file || '/etc/webstats/config';
+  const lockedBy = gh.locked_by_override || null;
+  const discovered = Array.isArray(gh.discovered_repos) ? gh.discovered_repos : [];
+  const configured = Array.isArray(gh.configured_repos) ? gh.configured_repos : [];
+  const allRepos = Array.from(new Set([...discovered, ...configured]));
+
+  document.getElementById('githubModalBadges').innerHTML =
+    '<span class="badge badge-warn">Outbound HTTPS</span>' +
+    '<span class="badge badge-info" style="font-family:var(--mono)">api.github.com:443</span>' +
+    '<span class="badge badge-muted">Hourly Poll (ETag)</span>';
+
+  document.getElementById('githubModalTitle').textContent = wantEnable
+    ? 'Enable Outbound GitHub Release Tracking?'
+    : 'Disable Outbound GitHub Release Tracking?';
+
+  const reposHtml = allRepos.length > 0
+    ? `<div class="pill-list" style="margin-top:4px;gap:6px">${allRepos.map(r => `<span class="pill" style="font-family:var(--mono)"><span class="dot" style="background:var(--accent)"></span>${esc(r)}</span>`).join('')}</div>`
+    : '<div class="sub-note" style="color:var(--muted)">No <code>github.com/&lt;owner&gt;/&lt;repo&gt;/releases/...</code> links detected in the active DocumentRoot yet (you can also set <code>github_repos = owner/repo</code> in the config file).</div>';
+
+  const lockWarning = lockedBy
+    ? `<div class="modal-callout callout-err">
+         <div class="modal-section-label">Locked by ${lockedBy === 'cli' ? 'Command-Line Flag' : 'Environment Variable'}</div>
+         <div class="modal-section-text">${lockedBy === 'cli'
+           ? '<code>webstats</code> was launched with an explicit <code>--github-stats</code> or <code>--no-github-stats</code> CLI flag, which overrides the configuration file. Remove the CLI flag to manage this setting from the UI.'
+           : '<code>WEBSTATS_GITHUB_STATS</code> is set in the service environment, which overrides the configuration file. Unset the environment variable to manage this setting from the UI.'}</div>
+       </div>`
+    : '';
+
+  document.getElementById('githubModalBody').innerHTML = `
+    <div class="modal-callout callout-warn">
+      <div class="modal-section-label">Outbound Network Connection Disclaimer</div>
+      <div class="modal-section-text">
+        By default, <code>webstats</code> runs strictly offline and makes <strong>no outbound network connections</strong>.
+        ${wantEnable
+          ? 'Opting in permits the <code>webstats</code> daemon to connect to <code>https://api.github.com</code> once per hour over TLS 1.3/1.2 (pure-Rust <code>rustls</code>) to fetch public release download counts.'
+          : 'Opting out immediately stops all hourly outbound HTTPS requests to <code>https://api.github.com</code> and returns <code>webstats</code> to 100% offline operation.'}
+      </div>
+    </div>
+
+    <div>
+      <div class="modal-section-label">Data Transmitted to GitHub</div>
+      <div class="modal-section-text">
+        Only <code>GET /repos/&lt;owner&gt;/&lt;repo&gt;/releases?per_page=30</code>, <code>User-Agent: webstats/v${esc((lastReportData && lastReportData.summary && lastReportData.summary.version) || '')}</code>, and cached <code>If-None-Match</code> (<code>ETag</code>) headers are sent. <strong>No Apache logs, visitor IP addresses, virtual host names, or server telemetry are ever transmitted.</strong>
+      </div>
+    </div>
+
+    <div>
+      <div class="modal-section-label">Repositories to Monitor (${fmtNum(allRepos.length)})</div>
+      ${reposHtml}
+    </div>
+
+    <div>
+      <div class="modal-section-label">Persistent Configuration File Update</div>
+      <div class="modal-logbox">${esc(cfgPath)}  &rarr;  github_stats = ${wantEnable ? 'true' : 'false'}</div>
+    </div>
+
+    ${lockWarning}
+
+    <div id="githubModalError" class="sub-note" style="display:none;color:var(--red);font-weight:600"></div>
+
+    <div class="modal-actions">
+      <button type="button" class="btn" id="githubModalCancelBtn">${wantEnable ? 'Stay Offline (Cancel)' : 'Keep Enabled'}</button>
+      <button type="button" class="btn ${wantEnable ? 'btn-accent' : 'btn-danger'}" id="githubModalConfirmBtn" data-gh-enable="${wantEnable ? 'true' : 'false'}" ${lockedBy ? 'disabled' : ''}>
+        ${wantEnable ? 'Opt In &amp; Enable Hourly Sync' : 'Opt Out &amp; Disable Outbound Sync'}
+      </button>
+    </div>
+  `;
+
+  const modal = document.getElementById('githubModal');
+  modal.style.display = 'flex';
+  document.body.style.overflow = 'hidden';
+
+  document.getElementById('githubModalCancelBtn').addEventListener('click', closeGithubModal);
+  document.getElementById('githubModalConfirmBtn').addEventListener('click', submitGithubModalChoice);
+  document.getElementById('githubModalCancelBtn').focus();
+}
+
+function closeGithubModal() {
+  const modal = document.getElementById('githubModal');
+  if (!modal || modal.style.display === 'none') return;
+  modal.style.display = 'none';
+  const ipModal = document.getElementById('ipModal');
+  const errModal = document.getElementById('errorModal');
+  if ((!ipModal || ipModal.style.display === 'none') && (!errModal || errModal.style.display === 'none')) {
+    document.body.style.overflow = '';
+  }
+  if (githubModalReturnFocusEl && typeof githubModalReturnFocusEl.focus === 'function') {
+    githubModalReturnFocusEl.focus();
+  }
+  githubModalReturnFocusEl = null;
+}
+
+async function submitGithubModalChoice(e) {
+  const btn = e.currentTarget;
+  const wantEnable = btn.getAttribute('data-gh-enable') === 'true';
+  const cancelBtn = document.getElementById('githubModalCancelBtn');
+  const errEl = document.getElementById('githubModalError');
+  btn.disabled = true;
+  if (cancelBtn) cancelBtn.disabled = true;
+  if (errEl) {
+    errEl.style.display = 'none';
+    errEl.textContent = '';
+  }
+  btn.textContent = wantEnable ? 'Enabling & Syncing...' : 'Updating Config...';
+
+  try {
+    const res = await fetch('api/github/config', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'webstats'
+      },
+      body: JSON.stringify({ enabled: wantEnable })
+    });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error(detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status}`);
+    }
+    closeGithubModal();
+    etagByQuery.clear();
+    lastRenderedSignature = '';
+    await fetchStats();
+  } catch (err) {
+    btn.disabled = false;
+    if (cancelBtn) cancelBtn.disabled = false;
+    btn.textContent = wantEnable ? 'Opt In & Enable Hourly Sync' : 'Opt Out & Disable Outbound Sync';
+    if (errEl) {
+      errEl.textContent = 'Failed to update setting: ' + (err && err.message ? err.message : String(err));
+      errEl.style.display = '';
+    }
+  }
+}
+
+document.getElementById('githubStatsToggle').addEventListener('change', (e) => {
+  const currentlyEnabled = Boolean(lastReportData && lastReportData.github_releases && lastReportData.github_releases.enabled);
+  // Revert checkbox immediately; state only changes once confirmed in the disclaimer modal
+  e.currentTarget.checked = currentlyEnabled;
+  openGithubModal(!currentlyEnabled, e.currentTarget);
+});
+
+document.getElementById('githubSyncNowBtn').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  btn.textContent = 'Syncing...';
+  try {
+    const res = await fetch('api/github/sync', {
+      method: 'POST',
+      headers: { 'X-Requested-With': 'webstats' }
+    });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error(detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status}`);
+    }
+    etagByQuery.clear();
+    lastRenderedSignature = '';
+    await fetchStats();
+  } catch (err) {
+    showError('GitHub sync failed: ' + (err && err.message ? err.message : String(err)));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Sync GitHub';
+  }
+});
+
+document.getElementById('githubModalClose').addEventListener('click', closeGithubModal);
+document.getElementById('githubModal').addEventListener('mousedown', (e) => {
+  githubModalMouseDownOnBackdrop = (e.target.id === 'githubModal');
+});
+document.getElementById('githubModal').addEventListener('click', (e) => {
+  if (githubModalMouseDownOnBackdrop && e.target.id === 'githubModal') {
+    closeGithubModal();
+  }
+  githubModalMouseDownOnBackdrop = false;
+});
+
 document.getElementById('errorModalClose').addEventListener('click', closeErrorModal);
 document.getElementById('errorModal').addEventListener('mousedown', (e) => {
   modalMouseDownOnBackdrop = (e.target.id === 'errorModal');
@@ -4477,14 +4978,18 @@ document.getElementById('errorModal').addEventListener('click', (e) => {
   modalMouseDownOnBackdrop = false;
 });
 document.addEventListener('keydown', (e) => {
+  const ghModal = document.getElementById('githubModal');
   const ipModal = document.getElementById('ipModal');
   const errModal = document.getElementById('errorModal');
-  const activeModal = (ipModal && ipModal.style.display !== 'none')
-    ? ipModal
-    : ((errModal && errModal.style.display !== 'none') ? errModal : null);
+  const activeModal = (ghModal && ghModal.style.display !== 'none')
+    ? ghModal
+    : ((ipModal && ipModal.style.display !== 'none')
+        ? ipModal
+        : ((errModal && errModal.style.display !== 'none') ? errModal : null));
   if (!activeModal) return;
   if (e.key === 'Escape') {
-    if (activeModal === ipModal) closeIpModal();
+    if (activeModal === ghModal) closeGithubModal();
+    else if (activeModal === ipModal) closeIpModal();
     else closeErrorModal();
     return;
   }

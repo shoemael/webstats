@@ -48,3 +48,12 @@ include_pattern = access
 
 # Set to true to attempt parsing all files in log_dir regardless of filename
 all_files = false
+
+# Opt-in outbound hourly polling of public GitHub Releases download counts (https://api.github.com)
+# for projects linked in DocumentRoot HTML pages (or listed in github_repos below).
+# Disabled by default so webstats makes zero outbound network connections unless explicitly enabled.
+github_stats = false
+
+# Optional comma-separated GitHub repositories (owner/repo) to include alongside auto-discovered
+# DocumentRoot release links when github_stats = true (e.g. example/project, example/cli)
+github_repos =

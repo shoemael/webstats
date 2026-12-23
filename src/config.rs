@@ -1,6 +1,6 @@
 use std::env;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
@@ -71,6 +71,18 @@ pub struct Config {
     /// Case-insensitive filename substring filter (default: "access").
     /// Set to "" (or `all_files = true` / `--all-files`) to attempt parsing every file in log_dir.
     pub include_pattern: String,
+    /// Path of the active configuration file (`--config` > `WEBSTATS_CONFIG` > `/etc/webstats/config`)
+    /// updated when UI-managed settings (such as `github_stats`) are toggled.
+    pub config_file: PathBuf,
+    /// Opt-in hourly polling of public GitHub Releases API download counts (`false` by default so
+    /// `webstats` initiates zero outbound network connections unless opted in).
+    pub github_stats: bool,
+    /// When `Some("cli")` or `Some("env")`, `github_stats` is locked by a higher-precedence
+    /// command-line flag or environment variable override rather than the config file.
+    pub github_stats_override_source: Option<&'static str>,
+    /// Optional explicit GitHub repositories (`owner/repo`) to poll in addition to any
+    /// `/releases/...` repositories auto-discovered from `DocumentRoot` HTML links.
+    pub github_repos: Vec<String>,
 }
 
 impl Default for Config {
@@ -87,6 +99,10 @@ impl Default for Config {
             refresh_secs: 60,
             top_n: 25,
             include_pattern: "access".to_string(),
+            config_file: PathBuf::from(DEFAULT_CONFIG_PATH),
+            github_stats: false,
+            github_stats_override_source: None,
+            github_repos: Vec::new(),
         }
     }
 }
@@ -105,6 +121,8 @@ struct ConfigOverrides {
     top_n: Option<usize>,
     include_pattern: Option<String>,
     all_files: Option<bool>,
+    github_stats: Option<bool>,
+    github_repos: Option<Vec<String>>,
 }
 
 impl ConfigOverrides {
@@ -153,6 +171,12 @@ impl ConfigOverrides {
                     cfg.include_pattern = pat.clone();
                 }
             }
+        }
+        if let Some(gh) = self.github_stats {
+            cfg.github_stats = gh;
+        }
+        if let Some(ref repos) = self.github_repos {
+            cfg.github_repos = repos.clone();
         }
     }
 }
@@ -248,10 +272,20 @@ impl Config {
 
         // 4. Merge layers in strict precedence order:
         //    defaults < config file < environment variables < CLI flags
-        let mut cfg = Self::default();
+        let mut cfg = Self {
+            config_file: config_path,
+            ..Self::default()
+        };
         file_overrides.apply_to(&mut cfg);
         env_overrides.apply_to(&mut cfg);
         cli_overrides.apply_to(&mut cfg);
+        cfg.github_stats_override_source = if cli_overrides.github_stats.is_some() {
+            Some("cli")
+        } else if env_overrides.github_stats.is_some() {
+            Some("env")
+        } else {
+            None
+        };
 
         if cfg.refresh_secs == 0 || cfg.refresh_secs > 86_400 {
             return Err("refresh_secs must be between 1 and 86400".to_string());
@@ -420,6 +454,33 @@ where
                 overrides.include_pattern = None;
                 overrides.all_files = Some(true);
             }
+            "--github-stats" => {
+                overrides.github_stats = Some(true);
+            }
+            "--no-github-stats" => {
+                overrides.github_stats = Some(false);
+            }
+            "--github-repos" => {
+                let val = iter.next().ok_or_else(|| {
+                    "--github-repos requires a comma-separated owner/repo list".to_string()
+                })?;
+                overrides.github_repos = Some(
+                    parse_github_repos_csv(val.as_ref())
+                        .map_err(|e| format!("Invalid --github-repos: {}", e))?,
+                );
+            }
+            "--github-repo" => {
+                let val = iter
+                    .next()
+                    .ok_or_else(|| "--github-repo requires an owner/repo slug".to_string())?;
+                let norm = normalize_github_repo_slug(val.as_ref())
+                    .ok_or_else(|| format!("Invalid --github-repo '{}'", val.as_ref()))?;
+                let list = overrides.github_repos.get_or_insert_with(Vec::new);
+                if !list.contains(&norm) {
+                    list.push(norm);
+                    list.sort();
+                }
+            }
             other => {
                 return Err(format!(
                     "Unknown argument '{}'. Use --help for usage.",
@@ -523,6 +584,25 @@ where
         if enabled || overrides.include_pattern.as_deref() == Some("") {
             overrides.include_pattern = None;
         }
+    }
+    if let Some(val) = env_lookup("WEBSTATS_GITHUB_STATS")
+        && !val.trim().is_empty()
+    {
+        let enabled = parse_bool(&val).ok_or_else(|| {
+            format!(
+                "Invalid WEBSTATS_GITHUB_STATS '{}': expected true/false",
+                val
+            )
+        })?;
+        overrides.github_stats = Some(enabled);
+    }
+    if let Some(val) = env_lookup("WEBSTATS_GITHUB_REPOS")
+        && !val.trim().is_empty()
+    {
+        overrides.github_repos = Some(
+            parse_github_repos_csv(&val)
+                .map_err(|e| format!("Invalid WEBSTATS_GITHUB_REPOS: {}", e))?,
+        );
     }
 
     Ok(overrides)
@@ -689,6 +769,28 @@ fn parse_config_file(contents: &str, source_path: &Path) -> Result<ConfigOverrid
                     overrides.include_pattern = None;
                 }
             }
+            "github_stats" => {
+                let enabled = parse_bool(&val).ok_or_else(|| {
+                    format!(
+                        "{}:{}: invalid boolean for 'github_stats': '{}' (expected true or false)",
+                        source_path.display(),
+                        line_no,
+                        val
+                    )
+                })?;
+                overrides.github_stats = Some(enabled);
+            }
+            "github_repos" => {
+                let parsed = parse_github_repos_csv(&val).map_err(|e| {
+                    format!(
+                        "{}:{}: invalid github_repos: {}",
+                        source_path.display(),
+                        line_no,
+                        e
+                    )
+                })?;
+                overrides.github_repos = Some(parsed);
+            }
             _ => {
                 return Err(format!(
                     "{}:{}: unknown configuration key '{}'",
@@ -825,18 +927,23 @@ OPTIONS:
     --top-n <N>                 Max entries per breakdown table [default: 25, max: 500]
     --include-pattern <SUBSTR>  Only parse filenames containing substring [default: access]
     --all-files                 Attempt to parse all files in --log-dir
+    --github-stats              Enable hourly outbound GitHub Releases download polling
+    --no-github-stats           Disable outbound GitHub Releases download polling [default]
+    --github-repo <OWNER/REPO>  Additional GitHub repository to poll (repeatable)
+    --github-repos <CSV>        Comma-separated owner/repo list for GitHub Releases polling
     -h, --help                  Print this help message
     -V, --version               Print version
 
 CONFIGURATION FILE (/etc/webstats/config):
     Optional key=value file supporting: log_dir, httpd_dir, web_root, geoip_dir, state_file,
-    ignore_paths, allowed_hosts, bind, refresh_secs, top_n, include_pattern, all_files.
+    ignore_paths, allowed_hosts, bind, refresh_secs, top_n, include_pattern, all_files,
+    github_stats, github_repos.
 
 ENVIRONMENT VARIABLES:
     WEBSTATS_CONFIG, WEBSTATS_LOG_DIR, WEBSTATS_HTTPD_DIR, WEBSTATS_WEB_ROOT,
     WEBSTATS_GEOIP_DIR, WEBSTATS_STATE_FILE, WEBSTATS_IGNORE_PATHS, WEBSTATS_ALLOWED_HOSTS,
     WEBSTATS_BIND, WEBSTATS_REFRESH_SECS, WEBSTATS_TOP_N, WEBSTATS_INCLUDE_PATTERN,
-    WEBSTATS_ALL_FILES
+    WEBSTATS_ALL_FILES, WEBSTATS_GITHUB_STATS, WEBSTATS_GITHUB_REPOS
 
 PRECEDENCE (lowest to highest):
     defaults < config file < environment variables < command-line options",
@@ -940,6 +1047,280 @@ fn parse_allowed_hosts_csv(raw: &str) -> Result<Vec<String>, String> {
     }
     out.sort();
     Ok(out)
+}
+
+/// Validates and normalizes a GitHub repository identifier (`owner/repo` or
+/// `https://github.com/owner/repo`) to lowercase `"owner/repo"`.
+pub fn normalize_github_repo_slug(raw: &str) -> Option<String> {
+    let mut s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let lower_prefix = s.to_ascii_lowercase();
+    if lower_prefix.starts_with("https://github.com/") {
+        s = &s["https://github.com/".len()..];
+    } else if lower_prefix.starts_with("http://github.com/") {
+        s = &s["http://github.com/".len()..];
+    } else if lower_prefix.starts_with("github.com/") {
+        s = &s["github.com/".len()..];
+    }
+    s = s.split(['?', '#']).next().unwrap_or(s).trim_matches('/');
+    let mut parts = s.split('/');
+    let owner = parts.next()?.trim();
+    let repo_raw = parts.next()?.trim();
+    if parts.next().is_some() {
+        return None;
+    }
+    let repo = repo_raw.strip_suffix(".git").unwrap_or(repo_raw);
+    if !is_valid_github_owner(owner) || !is_valid_github_repo_name(repo) {
+        return None;
+    }
+    Some(format!(
+        "{}/{}",
+        owner.to_ascii_lowercase(),
+        repo.to_ascii_lowercase()
+    ))
+}
+
+pub fn is_valid_github_owner(owner: &str) -> bool {
+    !owner.is_empty()
+        && owner.len() <= 39
+        && !owner.starts_with('-')
+        && !owner.ends_with('-')
+        && owner
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+pub fn is_valid_github_repo_name(repo: &str) -> bool {
+    !repo.is_empty()
+        && repo.len() <= 100
+        && repo != "."
+        && repo != ".."
+        && repo
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+fn parse_github_repos_csv(raw: &str) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for part in raw.split(',') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let norm = normalize_github_repo_slug(trimmed).ok_or_else(|| {
+            format!(
+                "invalid GitHub repository '{}' (expected owner/repo)",
+                trimmed
+            )
+        })?;
+        if !out.contains(&norm) {
+            out.push(norm);
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Updates (or inserts) `github_stats = true|false` inside `contents` while preserving all
+/// existing comments, blank lines, inline comments, and unrelated configuration keys.
+pub fn rewrite_config_github_stats(contents: &str, enabled: bool) -> String {
+    let bool_str = if enabled { "true" } else { "false" };
+    let clean = contents.strip_prefix('\u{feff}').unwrap_or(contents);
+    if clean.trim().is_empty() {
+        return format!(
+            "# /etc/webstats/config — webstats configuration file\n\
+             # Opt-in outbound hourly polling of public GitHub Releases download counts\n\
+             github_stats = {}\n",
+            bool_str
+        );
+    }
+
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut replaced = false;
+
+    for raw_line in clean.lines() {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        let trimmed = line.trim();
+        if !trimmed.is_empty()
+            && !trimmed.starts_with('#')
+            && !trimmed.starts_with(';')
+            && let Some((raw_key, raw_val)) = trimmed.split_once('=')
+        {
+            let norm_key = raw_key.trim().to_ascii_lowercase().replace('-', "_");
+            if norm_key == "github_stats" {
+                let inline_comment = extract_inline_comment_suffix(raw_val);
+                if !replaced {
+                    let indent_len = line.len() - line.trim_start().len();
+                    let indent = &line[..indent_len];
+                    out_lines.push(format!(
+                        "{}github_stats = {}{}",
+                        indent, bool_str, inline_comment
+                    ));
+                    replaced = true;
+                }
+                continue;
+            }
+        }
+        out_lines.push(line.to_string());
+    }
+
+    if !replaced {
+        if let Some(last) = out_lines.last()
+            && !last.trim().is_empty()
+        {
+            out_lines.push(String::new());
+        }
+        out_lines.push(
+            "# Opt-in outbound hourly polling of public GitHub Releases download counts"
+                .to_string(),
+        );
+        out_lines.push(format!("github_stats = {}", bool_str));
+    }
+
+    let mut joined = out_lines.join("\n");
+    joined.push('\n');
+    joined
+}
+
+fn extract_inline_comment_suffix(raw_val: &str) -> &str {
+    let v = raw_val.trim_start();
+    if let Some(after_q) = v.strip_prefix('"') {
+        let mut chars = after_q.char_indices();
+        while let Some((idx, ch)) = chars.next() {
+            if ch == '\\' {
+                let _ = chars.next();
+            } else if ch == '"' {
+                let rem = &after_q[idx + 1..];
+                return if rem.trim_start().starts_with('#') {
+                    rem.trim_end()
+                } else {
+                    ""
+                };
+            }
+        }
+        return "";
+    }
+    if let Some(after_q) = v.strip_prefix('\'') {
+        if let Some((_, rem)) = after_q.split_once('\'')
+            && rem.trim_start().starts_with('#')
+        {
+            return rem.trim_end();
+        }
+        return "";
+    }
+    if v.starts_with('#') {
+        let offset = raw_val.len() - v.len();
+        return raw_val[offset..].trim_end();
+    }
+    let bytes = v.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'#' && i > 0 && bytes[i - 1].is_ascii_whitespace() {
+            // Include the preceding whitespace separator so spacing before `#` is preserved
+            let mut ws_start = i;
+            while ws_start > 0 && bytes[ws_start - 1].is_ascii_whitespace() {
+                ws_start -= 1;
+            }
+            return v[ws_start..].trim_end();
+        }
+    }
+    ""
+}
+
+/// Atomically persists `github_stats = true|false` into `config_path` (creating the file if
+/// absent and preserving existing permissions, comments, and other keys).
+pub fn persist_github_stats_config(
+    config_path: &Path,
+    enabled: bool,
+    allow_local_fallback: bool,
+) -> Result<PathBuf, String> {
+    match write_config_github_stats_atomic(config_path, enabled) {
+        Ok(()) => Ok(config_path.to_path_buf()),
+        Err(err)
+            if allow_local_fallback
+                && matches!(
+                    err.kind(),
+                    io::ErrorKind::PermissionDenied
+                        | io::ErrorKind::ReadOnlyFilesystem
+                        | io::ErrorKind::NotFound
+                ) =>
+        {
+            let fallback = PathBuf::from(".webstats-config");
+            write_config_github_stats_atomic(&fallback, enabled).map_err(|e| {
+                format!(
+                    "failed to update '{}' ({}) or fallback '{}': {}",
+                    config_path.display(),
+                    err,
+                    fallback.display(),
+                    e
+                )
+            })?;
+            Ok(fallback)
+        }
+        Err(err) => Err(format!(
+            "failed to update config file '{}': {}",
+            config_path.display(),
+            err
+        )),
+    }
+}
+
+fn write_config_github_stats_atomic(path: &Path, enabled: bool) -> io::Result<()> {
+    let (existing_text, existing_perms) = match fs::read_to_string(path) {
+        Ok(text) => {
+            let perms = fs::metadata(path).ok().map(|m| m.permissions());
+            (text, perms)
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => (String::new(), None),
+        Err(err) => return Err(err),
+    };
+
+    // Validate before writing if existing text was non-empty so we never corrupt an unparseable file
+    if !existing_text.trim().is_empty() {
+        parse_config_file(&existing_text, path)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    }
+
+    let updated_body = rewrite_config_github_stats(&existing_text, enabled);
+    parse_config_file(&updated_body, path)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+
+    let base_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("config");
+    let tmp_path = path.with_file_name(format!(".{}.{}.tmp", base_name, std::process::id()));
+    {
+        let mut file = fs::File::create(&tmp_path)?;
+        if let Some(perms) = existing_perms {
+            let _ = file.set_permissions(perms);
+        }
+        if let Err(err) = file
+            .write_all(updated_body.as_bytes())
+            .and_then(|()| file.sync_all())
+        {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err);
+        }
+    }
+    if let Err(rename_err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(rename_err);
+    }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && let Ok(dir_file) = fs::File::open(parent)
+    {
+        let _ = dir_file.sync_all();
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1257,5 +1638,76 @@ mod tests {
             panic!("expected Config");
         };
         assert_eq!(kept.include_pattern, "custom");
+    }
+
+    #[test]
+    fn github_stats_config_rewrite_preserves_comments_and_roundtrips() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg_path = dir.path().join("config");
+        let initial = "\
+            # Main config\n\
+            httpd_dir = /etc/httpd\n\
+            bind = 127.0.0.1:8080 # loopback\n\
+            github_stats = false   # keep offline by default\n\
+            github_repos = \"Shoemael/GameShim, https://github.com/shoemael/webstats.git\"\n\
+        ";
+        fs::write(&cfg_path, initial).unwrap();
+
+        persist_github_stats_config(&cfg_path, true, false).expect("enable github_stats");
+        let after_enable = fs::read_to_string(&cfg_path).unwrap();
+        assert!(after_enable.contains("# Main config"));
+        assert!(after_enable.contains("bind = 127.0.0.1:8080 # loopback"));
+        assert!(after_enable.contains("github_stats = true   # keep offline by default"));
+
+        let ParseOutcome::Config(parsed) = Config::parse_from_sources(
+            &cfg_path,
+            |p| fs::read_to_string(p),
+            |_| None,
+            Vec::<&str>::new(),
+        )
+        .unwrap() else {
+            panic!("expected Config");
+        };
+        assert!(parsed.github_stats);
+        assert_eq!(parsed.github_stats_override_source, None);
+        assert_eq!(
+            parsed.github_repos,
+            vec![
+                "shoemael/gameshim".to_string(),
+                "shoemael/webstats".to_string()
+            ]
+        );
+
+        // Toggle back off
+        persist_github_stats_config(&cfg_path, false, false).expect("disable github_stats");
+        let after_disable = fs::read_to_string(&cfg_path).unwrap();
+        assert!(after_disable.contains("github_stats = false   # keep offline by default"));
+
+        // Creating a brand-new config file when none existed
+        let fresh_path = dir.path().join("sub/new_config");
+        persist_github_stats_config(&fresh_path, true, false).expect("create fresh config");
+        let ParseOutcome::Config(fresh_cfg) = Config::parse_from_sources(
+            &fresh_path,
+            |p| fs::read_to_string(p),
+            |_| None,
+            Vec::<&str>::new(),
+        )
+        .unwrap() else {
+            panic!("expected Config");
+        };
+        assert!(fresh_cfg.github_stats);
+
+        // CLI / env override source tracking
+        let ParseOutcome::Config(cli_locked) = Config::parse_from_sources(
+            &fresh_path,
+            |p| fs::read_to_string(p),
+            |_| None,
+            ["--no-github-stats"],
+        )
+        .unwrap() else {
+            panic!("expected Config");
+        };
+        assert!(!cli_locked.github_stats);
+        assert_eq!(cli_locked.github_stats_override_source, Some("cli"));
     }
 }
